@@ -11,8 +11,8 @@ import { LP_CONTENT, pendingLpSlots, type LpContent } from './lpContent'
 describe('LP文面（確定情報の範囲）', () => {
   it('ポスター文言・作品名・時期が入っている', () => {
     expect(LP_CONTENT.catchCopy).toContain('みんなが主役')
-    expect(LP_CONTENT.showTitle).toBe('ジャックと豆の木（仮）')
-    expect(LP_CONTENT.showSubtitle).toBe('おとぎ話管理局のドタバタ大作戦')
+    expect(LP_CONTENT.showTitle).toBe('ジャックと豆の木！？')
+    expect(LP_CONTENT.showSubtitle).toBe('おとぎ話管理局ドタバタ大作戦')
     expect(LP_CONTENT.genre).toContain('ツインリーブス')
     expect(LP_CONTENT.genre).toContain('第22回公演')
     expect(LP_CONTENT.periodLabel).toContain('2027年5月4日')

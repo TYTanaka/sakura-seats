@@ -926,13 +926,13 @@ export default function AudienceBook({
                 <source srcSet={posterMainUrl} type="image/webp" />
                 <img
                   src={posterMainJpgUrl}
-                  alt="劇団ツインリーブス 第22回公演『ジャックと豆の木（仮）』ポスター"
+                  alt="劇団ツインリーブス 第22回公演『ジャックと豆の木！？』ポスター"
                   loading="lazy"
                 />
               </picture>
             </a>
             <p className="poster-caption">
-              劇団ツインリーブス 第22回公演『ジャックと豆の木（仮）』／2027年5月4日（祝）公演
+              劇団ツインリーブス 第22回公演『ジャックと豆の木！？』／2027年5月4日（祝）公演
             </p>
           </section>
 

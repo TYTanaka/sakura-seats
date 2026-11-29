@@ -76,8 +76,8 @@ faq: LpFaqEntry[]
 
 export const LP_CONTENT: LpContent = {
 catchCopy: '3歳から90代まで、みんなが主役',
-showTitle: 'ジャックと豆の木（仮）',
-showSubtitle: 'おとぎ話管理局のドタバタ大作戦',
+showTitle: 'ジャックと豆の木！？',
+showSubtitle: 'おとぎ話管理局ドタバタ大作戦',
 genre: '第22回公演｜劇団ツインリーブス オリジナルミュージカル',
 periodLabel: '2027年5月4日（祝）・1日限りの特別公演',
 synopsis: [

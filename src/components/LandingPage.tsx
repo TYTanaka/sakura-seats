@@ -75,7 +75,7 @@ export default function LandingPage({
               <source srcSet={posterLpUrl} type="image/webp" />
               <img
                 src={posterLpJpgUrl}
-                alt="劇団ツインリーブス 第22回公演『ジャックと豆の木（仮）』メインポスター"
+                alt="劇団ツインリーブス 第22回公演『ジャックと豆の木！？』メインポスター"
                 width={720}
                 height={960}
                 fetchPriority="high"
