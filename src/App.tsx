@@ -25,7 +25,7 @@ import {
   buildSnapshotGmailUrl,
   buildSnapshotLineUrl,
 } from './lib/share'
-import posterHeroUrl from './assets/poster-hero.webp'
+import posterHeroUrl from './assets/poster-jack-hero.webp'
 import AudienceBook, { hasResumableDraft } from './components/AudienceBook'
 import LandingPage from './components/LandingPage'
 import Lookup from './components/Lookup'

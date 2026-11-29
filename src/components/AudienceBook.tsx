@@ -36,8 +36,8 @@ import {
   buildLineSharePageUrl,
   buildLineShareReservationUrl,
 } from '../lib/share'
-import posterMainUrl from '../assets/poster-main.webp'
-import posterMainJpgUrl from '../assets/poster-main.jpg'
+import posterMainUrl from '../assets/poster-jack.webp'
+import posterMainJpgUrl from '../assets/poster-jack.jpg'
 import ReservationQr from './ReservationQr'
 import ZoneSeatMap from './ZoneSeatMap'
 

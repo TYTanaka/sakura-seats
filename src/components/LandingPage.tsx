@@ -10,9 +10,9 @@ import { totalAvailableSeats } from '../lib/zones'
 import { useNow } from '../lib/useNow'
 import { LP_CONTENT } from '../data/lpContent'
 import SeatsNotice from './SeatsNotice'
-import posterLpUrl from '../assets/poster-lp.webp'
-import posterLpJpgUrl from '../assets/poster-lp.jpg'
-import posterMainUrl from '../assets/poster-main.webp'
+import posterLpUrl from '../assets/poster-jack-lp.webp'
+import posterLpJpgUrl from '../assets/poster-jack-lp.jpg'
+import posterMainUrl from '../assets/poster-jack.webp'
 import storyVisualUrl from '../assets/story-visual.webp'
 import storyVisualJpgUrl from '../assets/story-visual.jpg'
 
@@ -70,7 +70,7 @@ export default function LandingPage({
                 src={posterLpJpgUrl}
                 alt="劇団ツインリーブス オリジナルミュージカル『おとぎ話管理局』メインポスター"
                 width={720}
-                height={1032}
+                height={960}
                 fetchPriority="high"
               />
             </picture>
