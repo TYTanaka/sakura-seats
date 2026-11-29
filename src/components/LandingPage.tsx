@@ -324,9 +324,11 @@ export default function LandingPage({
       {/* ---------- 劇団について ---------- */}
       <section className="card" aria-labelledby="lp-about-title">
         <h2 id="lp-about-title">劇団ツインリーブスについて</h2>
-        {c.aboutParagraphs.map((paragraph, i) => (
-          <p key={i}>{paragraph}</p>
-        ))}
+        <div className="lp-about-text">
+          {c.aboutParagraphs.map((paragraph, i) => (
+            <p key={i}>{paragraph}</p>
+          ))}
+        </div>
         {c.history.length > 0 && (
           <>
             <h3 className="sub-h">劇団の歩み</h3>

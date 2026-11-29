@@ -67,6 +67,9 @@ function TextSizeToggle({
           aria-pressed={value === 'standard'}
           onClick={() => onChange('standard')}
         >
+          <span className="textsize-glyph is-sm" aria-hidden="true">
+            あ
+          </span>
           標準
         </button>
         <button
@@ -75,7 +78,10 @@ function TextSizeToggle({
           aria-pressed={value === 'large'}
           onClick={() => onChange('large')}
         >
-          大
+          <span className="textsize-glyph is-lg" aria-hidden="true">
+            あ
+          </span>
+          大きく
         </button>
       </div>
     </div>
