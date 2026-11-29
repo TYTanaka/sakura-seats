@@ -4874,6 +4874,14 @@ button.sseat-cell:active {
   text-wrap: balance;
 }
 
+.lp-hero-subtitle {
+  margin: 0 0 8px;
+  font-size: var(--fs-16);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--pink);
+}
+
 .lp-catch {
   margin: 0 0 10px;
   font-size: var(--fs-16);

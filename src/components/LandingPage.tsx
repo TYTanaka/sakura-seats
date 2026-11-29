@@ -13,8 +13,8 @@ import SeatsNotice from './SeatsNotice'
 import posterLpUrl from '../assets/poster-jack-lp.webp'
 import posterLpJpgUrl from '../assets/poster-jack-lp.jpg'
 import posterMainUrl from '../assets/poster-jack.webp'
-import storyVisualUrl from '../assets/story-visual.webp'
-import storyVisualJpgUrl from '../assets/story-visual.jpg'
+import storyVisualUrl from '../assets/bureau-visual.webp'
+import storyVisualJpgUrl from '../assets/bureau-visual.jpg'
 
 /**
  * 公演紹介ページ（ランディングページ・R39）。
@@ -51,6 +51,13 @@ export default function LandingPage({
   const bookingClosed = isBookingClosed(data, new Date(nowMs))
   const showDeadline = data.bookingDeadline !== null && !bookingClosed
   const c = LP_CONTENT
+  /**
+   * 公演設定が実公演（2027-05-04）になっているか。
+   * 設定がサンプル公演の間は、設定由来の日時（開演・開場時刻）を
+   * 実公演の案内として出さない（時刻は未確定のため）。
+   * 設定が実公演に切り替われば、従来どおり日時を表示する。
+   */
+  const isRealPerformance = perf.date === '2027-05-04'
 
   return (
     <div className="lp-flow">
@@ -68,7 +75,7 @@ export default function LandingPage({
               <source srcSet={posterLpUrl} type="image/webp" />
               <img
                 src={posterLpJpgUrl}
-                alt="劇団ツインリーブス オリジナルミュージカル『おとぎ話管理局』メインポスター"
+                alt="劇団ツインリーブス 第22回公演『ジャックと豆の木（仮）』メインポスター"
                 width={720}
                 height={960}
                 fetchPriority="high"
@@ -80,11 +87,18 @@ export default function LandingPage({
             <h1 className="lp-hero-title" id="lp-hero-title">
               {c.showTitle}
             </h1>
+            <p className="lp-hero-subtitle">〜{c.showSubtitle}〜</p>
             <p className="lp-catch">{c.catchCopy}</p>
             <p className="lp-period">
               {c.periodLabel}
               <br />
-              <span className="lp-hero-when">{formatPerformanceWhen(perf)}</span>
+              {isRealPerformance ? (
+                <span className="lp-hero-when">{formatPerformanceWhen(perf)}</span>
+              ) : (
+                <span className="lp-hero-when">
+                  開演・開場時刻は決定次第お知らせします
+                </span>
+              )}
             </p>
             <p className="lp-hero-meta">
               会場：
@@ -197,14 +211,14 @@ export default function LandingPage({
               <source srcSet={storyVisualUrl} type="image/webp" />
               <img
                 src={storyVisualJpgUrl}
-                alt="開いた絵本の上に、おとぎ話の登場人物たちのシルエットが星空へ浮かぶイラスト"
+                alt="本棚と開いた本が並ぶ、おとぎ話管理局の書庫のイラスト"
                 width={720}
-                height={1033}
+                height={960}
                 loading="lazy"
               />
             </picture>
             <figcaption className="poster-caption">
-              プログラム表紙イラスト
+              おとぎ話管理局の書庫（イメージ）
             </figcaption>
           </figure>
         </div>
@@ -217,13 +231,19 @@ export default function LandingPage({
           <div>
             <dt>作品</dt>
             <dd>
-              {c.showTitle}（{c.genre}）
+              {c.showTitle} 〜{c.showSubtitle}〜（{c.genre}）
             </dd>
           </div>
           <div>
             <dt>日時</dt>
             <dd>
-              {formatPerformanceWhen(perf)}（開場 {perf.doorsOpen}）
+              {isRealPerformance ? (
+                <>
+                  {formatPerformanceWhen(perf)}（開場 {perf.doorsOpen}）
+                </>
+              ) : (
+                <>2027年5月4日（祝）（開演・開場時刻は決定次第お知らせします）</>
+              )}
             </dd>
           </div>
           <div>
@@ -280,7 +300,9 @@ export default function LandingPage({
         <h2 id="lp-flow-title">当日の流れ</h2>
         <ol className="lp-flow-list">
           <li>
-            <span className="lp-flow-when">{perf.doorsOpen} 開場</span>
+            <span className="lp-flow-when">
+              {isRealPerformance ? `${perf.doorsOpen} 開場` : '開場'}
+            </span>
             会場の受付で、予約番号またはQRコードをお見せください。
           </li>
           <li>
@@ -288,8 +310,10 @@ export default function LandingPage({
             チケット代金を現金でお支払いください。座席は受付で確定し、ご案内します。
           </li>
           <li>
-            <span className="lp-flow-when">{perf.time} 開演</span>
-            『{c.showTitle}』の世界をお楽しみください♪
+            <span className="lp-flow-when">
+              {isRealPerformance ? `${perf.time} 開演` : '開演'}
+            </span>
+            『{c.showTitle}』の世界をお楽しみください♪（途中に15分の休憩があります）
           </li>
         </ol>
         <p className="muted small">
@@ -385,8 +409,8 @@ export default function LandingPage({
         <section className="card lp-final-cta" aria-labelledby="lp-final-title">
           <h2 id="lp-final-title">ご予約はこちらから</h2>
           <p className="muted">
-            {formatPerformanceWhen(perf)}／残り {available}席。
-            スマートフォンからそのままお申し込みいただけます。
+            {isRealPerformance ? formatPerformanceWhen(perf) : c.periodLabel}／残り{' '}
+            {available}席。 スマートフォンからそのままお申し込みいただけます。
           </p>
           <div className="btn-row lp-final-btns">
             <button
