@@ -1,0 +1,73 @@
+.audience {
+  --paper: #fbf6ed;
+  --surface: #fffdf8;
+  --ink: #312126;
+  --soft: #68535a;
+  --forest: #861f39;
+  --green: #f6e8e8;
+  --line: #ddc9bd;
+  --field-line: #987a7d;
+  --accent: #a92038;
+  --wine: #641b2c;
+  --gold: #f6dc98;
+  --display: "Yu Mincho", "YuMincho", "Hiragino Mincho ProN", "Noto Serif CJK JP", serif;
+}
+
+.audience .site-header {
+  background: var(--surface);
+}
+
+.audience .site-footer {
+  background: var(--wine);
+  border-color: var(--wine);
+  color: var(--surface);
+}
+
+.audience .site-footer a {
+  color: var(--surface);
+}
+
+.audience .history-link {
+  padding-inline: 15px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.audience .history-link:hover {
+  background: var(--green);
+}
+
+.audience .button {
+  border-radius: 10px;
+}
+
+.audience .button:hover:not(:disabled) {
+  background: #f0d9de;
+}
+
+.audience .button.primary:hover:not(:disabled) {
+  background: var(--wine);
+}
+
+.audience .button.text:hover:not(:disabled) {
+  background: transparent;
+}
+
+.audience :is(.screen, .booking-heading) h1 {
+  color: var(--wine);
+}
+
+.audience .booking-summary {
+  padding: clamp(16px, 2.5vw, 28px);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--wine);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.audience .order-receipt {
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
