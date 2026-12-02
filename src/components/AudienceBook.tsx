@@ -899,7 +899,7 @@ export default function AudienceBook({
               車椅子席・親子室は、次の申込フォームで「座席の希望」としてお選びいただけます（選ぶと受付で専用席をご用意します）
             </p>
             <p className="muted small">
-              全{ALL_SEATS.length}席（ゾーン対象461席＋車椅子席・親子室）
+              全{ALL_SEATS.length}席（ゾーン対象451席＋車椅子席・親子室）
             </p>
           </section>
           {/* R38: キャンセル待ち。全ゾーン完売なら開いた状態で出し、
