@@ -10,10 +10,26 @@ import { LP_CONTENT, pendingLpSlots, type LpContent } from './lpContent'
  */
 describe('LP文面（確定情報の範囲）', () => {
   it('ポスター文言・作品名・時期が入っている', () => {
-    expect(LP_CONTENT.catchCopy).toContain('おとぎ話の世界へ')
-    expect(LP_CONTENT.showTitle).toBe('おとぎ話管理局')
+    expect(LP_CONTENT.catchCopy).toContain('みんなが主役')
+    expect(LP_CONTENT.showTitle).toBe('ジャックと豆の木！？')
+    expect(LP_CONTENT.showSubtitle).toBe('おとぎ話管理局ドタバタ大作戦')
     expect(LP_CONTENT.genre).toContain('ツインリーブス')
-    expect(LP_CONTENT.periodLabel).toContain('2027年5月')
+    expect(LP_CONTENT.genre).toContain('第22回公演')
+    expect(LP_CONTENT.periodLabel).toContain('2027年5月4日')
+  })
+
+  it('パンフレット素材（歩み・過去公演・アクセス）が入っている', () => {
+    expect(LP_CONTENT.history).toHaveLength(4)
+    expect(LP_CONTENT.history.every((h) => h.year.trim() && h.text.trim())).toBe(true)
+    expect(LP_CONTENT.pastProductions).toHaveLength(4)
+    expect(LP_CONTENT.pastProductions.join('')).toContain('ピノキオ')
+    expect(LP_CONTENT.venueAccess.join('')).toContain('JR戸塚駅から徒歩1分')
+  })
+
+  it('FAQ に休憩（15分）の案内が入っている', () => {
+    const faq = LP_CONTENT.faq.find((f) => f.question.includes('休憩'))
+    expect(faq).toBeDefined()
+    expect(faq!.answer).toContain('15分')
   })
 
   it('あらすじ・見どころ・劇団紹介が空でない', () => {
@@ -43,25 +59,24 @@ describe('LP文面（確定情報の範囲）', () => {
 })
 
 describe('pendingLpSlots（実素材待ちの管理）', () => {
-  it('現状では劇団素材の5スロットがすべて未投入として出る', () => {
+  it('現状では観客の声とキャスト紹介の2スロットだけが未投入として出る', () => {
     const pending = pendingLpSlots()
-    expect(pending).toContain('劇団の歴史（歩み）')
-    expect(pending).toContain('過去の公演一覧')
+    expect(pending).not.toContain('劇団の歴史（歩み）')
+    expect(pending).not.toContain('過去の公演一覧')
     expect(pending).toContain('観客の声')
     expect(pending).toContain('キャスト紹介（名前・役名・一言）')
-    expect(pending).toContain('会場アクセス（住所・交通案内）')
-    expect(pending).toHaveLength(5)
+    expect(pending).not.toContain('会場アクセス（住所・交通案内）')
+    expect(pending).toHaveLength(2)
   })
 
   it('投入したスロットは pending から消える', () => {
     const filled: LpContent = {
       ...LP_CONTENT,
-      history: [{ year: '20XX年', text: 'テスト用の歩み' }],
       cast: [{ role: '役名', name: '氏名', comment: '一言' }],
     }
     const pending = pendingLpSlots(filled)
-    expect(pending).not.toContain('劇団の歴史（歩み）')
     expect(pending).not.toContain('キャスト紹介（名前・役名・一言）')
-    expect(pending).toHaveLength(3)
+    expect(pending).toContain('観客の声')
+    expect(pending).toHaveLength(1)
   })
 })

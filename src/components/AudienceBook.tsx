@@ -36,8 +36,8 @@ import {
   buildLineSharePageUrl,
   buildLineShareReservationUrl,
 } from '../lib/share'
-import posterMainUrl from '../assets/poster-main.webp'
-import posterMainJpgUrl from '../assets/poster-main.jpg'
+import posterMainUrl from '../assets/poster-jack.webp'
+import posterMainJpgUrl from '../assets/poster-jack.jpg'
 import ReservationQr from './ReservationQr'
 import ZoneSeatMap from './ZoneSeatMap'
 
@@ -899,7 +899,7 @@ export default function AudienceBook({
               車椅子席・親子室は、次の申込フォームで「座席の希望」としてお選びいただけます（選ぶと受付で専用席をご用意します）
             </p>
             <p className="muted small">
-              全{ALL_SEATS.length}席（ゾーン対象461席＋車椅子席・親子室）
+              全{ALL_SEATS.length}席（ゾーン対象451席＋車椅子席・親子室）
             </p>
           </section>
           {/* R38: キャンセル待ち。全ゾーン完売なら開いた状態で出し、
@@ -926,12 +926,14 @@ export default function AudienceBook({
                 <source srcSet={posterMainUrl} type="image/webp" />
                 <img
                   src={posterMainJpgUrl}
-                  alt="劇団ツインリーブス 2027年5月公演 ポスター"
+                  alt="劇団ツインリーブス 第22回公演『ジャックと豆の木！？』ポスター"
                   loading="lazy"
                 />
               </picture>
             </a>
-            <p className="poster-caption">劇団ツインリーブス 2027年5月公演</p>
+            <p className="poster-caption">
+              劇団ツインリーブス 第22回公演『ジャックと豆の木！？』／2027年5月4日（祝）公演
+            </p>
           </section>
 
           {/* 仮選択の確定バー（R14）: 座席表を見たまま決められるよう画面下に固定する */}

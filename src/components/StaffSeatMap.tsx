@@ -30,6 +30,8 @@ import PlanChrome from './PlanChrome'
  * - reserved: 淡い灰紫（予約済み）
  * - paid: 深い紺紫＋内側の輪（支払済・販売済み）
  * - blocked: 斜線ハッチ（販売しない）
+ * - 販売対象外席（seat.notForSale）: バツ印の格子ハッチ＋「販売対象外」。
+ *   公演ごとの blocked（斜線）と区別し、恒常的に売れない席だと分かるようにする
  * - selected: 金色に光る（選択中。R17 の「お客様の席」表示と同じ金）
  *
  * 拡大はお客様側と同じピンチ操作（2本指）。席単位の作業に使うため
@@ -138,6 +140,10 @@ export function StaffSeatLegend() {
       </span>
       <span className="legend-item">
         <span className="legend-swatch sseat-swatch is-blocked" /> 販売しない
+      </span>
+      <span className="legend-item">
+        <span className="legend-swatch sseat-swatch is-notforsale" />{' '}
+        販売対象外（常に販売しない席）
       </span>
       <span className="legend-item">※印は見切れ席（舞台の一部が見えにくい席）</span>
     </div>
@@ -403,6 +409,7 @@ export default function StaffSeatMap({
       `sseat-cell zplan-cell` +
       (c.zone ? ` zc-${c.zone.toLowerCase()}` : ' is-neutral') +
       ` is-${state}` +
+      (seat.notForSale ? ' is-notforsale' : '') +
       (c.shape === 'diamond' ? ' is-diamond' : '') +
       (enabled ? '' : ' is-outofscope')
     return (
@@ -420,7 +427,7 @@ export default function StaffSeatMap({
         // aria-label は残し、支援技術の探索では席の状態が読めるようにする
         tabIndex={-1}
         onClick={() => onSeatTap(c.seatId)}
-        aria-label={`${seat.label}（${stateLabel(state)}${seat.restrictedView ? '・見切れ席' : ''}）`}
+        aria-label={`${seat.label}（${seat.notForSale ? '販売対象外' : stateLabel(state)}${seat.restrictedView ? '・見切れ席' : ''}）`}
       >
         {showLabels && (
           <>
