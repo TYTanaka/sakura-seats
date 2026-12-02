@@ -1,0 +1,46 @@
+name: Cloudflare 公演案内
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  public-info:
+    name: 公演案内のビルドと公開
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: cloudflare-public-info-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      CF_SEND_TELEMETRY: 'false'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24.22.0'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefix web
+      - run: npm run build:public-info --prefix web
+      - run: node --test web/tests/public-info.test.mjs
+      - run: npx --yes --package=cf@1.0.0-rc.7 cf deploy ./dist-public --dry-run
+        working-directory: web
+      - name: Cloudflare Workers に公開
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        working-directory: web
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN を設定してください"
+            exit 1
+          fi
+          npx --yes --package=cf@1.0.0-rc.7 cf deploy --prebuilt --message "$GITHUB_SHA"

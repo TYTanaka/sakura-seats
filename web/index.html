@@ -3,13 +3,12 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#641b2c" />
+    <meta name="theme-color" content="#faf9f4" />
     <title>ジャックと豆の木！？ | 劇団ツインリーブス</title>
     <link rel="stylesheet" href="/assets/site.css" />
-    <link rel="stylesheet" href="/src/audience.css" />
     <link rel="stylesheet" href="/src/home.css" />
   </head>
-  <body class="audience">
+  <body>
     <a class="skip" href="#main">本文へ移動</a>
     <header class="site-header">
       <div class="wrap header-row">
@@ -22,32 +21,40 @@
           <span>劇団ツインリーブス</span>
         </a>
         <nav aria-label="メインメニュー">
-          <a class="nav-link public-info" href="#story">あらすじ</a>
-          <a class="nav-link public-info" href="#information">公演情報</a>
-          <a class="nav-link public-info" href="#faq">よくある質問</a>
-          <a class="nav-link history-link" href="/history">購入履歴</a>
+          <a class="nav-link public-info" href="/#information">公演情報</a>
+          <!-- ticket-app:start -->
+          <a class="nav-link" href="/history">購入履歴</a>
+          <!-- ticket-app:end -->
         </nav>
       </div>
     </header>
     <main id="main" tabindex="-1">
       <section class="wrap poster" aria-labelledby="production-title">
         <div class="poster-copy">
-          <p class="production">第22回公演 オリジナルミュージカル</p>
-          <h1 id="production-title">ジャックと<br />豆の木<span>！？</span></h1>
+          <p class="production">劇団ツインリーブス 第22回公演</p>
+          <h1 id="production-title">ジャックと<br />豆の木！？</h1>
           <p class="subtitle">おとぎ話管理局ドタバタ大作戦</p>
           <div class="poster-details">
             <p><time datetime="2027-05-04"><strong>2027.05.04</strong>（火・祝）</time></p>
             <p>14:30 開場 ／ 15:00 開演</p>
             <p>さくらプラザ・ホール</p>
           </div>
+          <!-- ticket-app:start -->
           <a class="button primary buy-button" href="/buy">チケットを購入 <span aria-hidden="true">→</span></a>
+          <!-- ticket-app:end -->
+          <!-- public-reservation:start -->
+          <a class="button primary buy-button" href="https://sakura-seats.pages.dev/">チケットを予約 <span aria-hidden="true">→</span></a>
+          <!-- public-reservation:end -->
           <p class="poster-prices">大人 2,000円 <span aria-hidden="true">／</span> 子供 1,000円</p>
+          <!-- public-reservation:start -->
+          <p class="poster-prices">当日、会場で現金払い</p>
+          <!-- public-reservation:end -->
         </div>
         <figure class="poster-art">
           <img
             src="/assets/beanstalk.webp"
             srcset="/assets/beanstalk-small.webp 768w, /assets/beanstalk.webp 1536w"
-            sizes="(max-width: 760px) calc(100vw - 36px), (max-width: 1336px) 53vw, 670px"
+            sizes="(max-width: 760px) 100vw, 57vw"
             width="1536"
             height="1024"
             fetchpriority="high"
@@ -55,7 +62,7 @@
           />
         </figure>
       </section>
-      <section class="wrap story-section" id="story" aria-labelledby="story-title">
+      <section class="wrap story-section" aria-labelledby="story-title">
         <h2 id="story-title">あらすじ</h2>
         <div class="story-copy">
           <p>おとぎ話管理局で本のページが入れ替わり、桃太郎やシンデレラ、オオカミたちが『ジャックと豆の木』の世界へ。役を取り違えたまま、みんなは無事に物語を終えられるのでしょうか。</p>
@@ -69,11 +76,14 @@
             <div><dt>日時</dt><dd>2027年5月4日（火・祝）<br />14:30 開場 ／ 15:00 開演<br /><span class="muted">途中休憩 15分</span></dd></div>
             <div><dt>会場</dt><dd>戸塚区民文化センター<br />さくらプラザ・ホール<br /><span class="muted">戸塚駅西口から徒歩約2分</span><br /><a href="https://totsuka.hall-info.jp/access/">会場へのアクセス</a></dd></div>
             <div><dt>料金</dt><dd>大人 2,000円 ／ 子供 1,000円<br /><span class="muted">子供料金は小学生以下</span></dd></div>
+            <!-- ticket-app:start -->
             <div><dt>お支払い</dt><dd>クレジットカードによる事前決済<br /><span class="muted">購入者都合のキャンセルはできません</span></dd></div>
+            <!-- ticket-app:end -->
           </dl>
         </div>
       </section>
-      <section class="wrap faq-section" id="faq" aria-labelledby="faq-title">
+      <!-- ticket-app:start -->
+      <section class="wrap faq-section" aria-labelledby="faq-title">
         <h2 id="faq-title">よくある質問</h2>
         <div class="faq">
           <details>
@@ -94,13 +104,14 @@
           </details>
         </div>
       </section>
-      <div class="wrap final-purchase">
-        <a class="button primary buy-button" href="/buy">チケットを購入 <span aria-hidden="true">→</span></a>
-      </div>
+      <!-- ticket-app:end -->
     </main>
     <footer class="site-footer">
       <div class="wrap footer-row">
-        <span>劇団ツインリーブス</span><a href="/staff">スタッフ用</a>
+        <span>劇団ツインリーブス</span>
+        <!-- ticket-app:start -->
+        <a href="/staff">スタッフ用</a>
+        <!-- ticket-app:end -->
       </div>
     </footer>
   </body>
