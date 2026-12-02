@@ -1459,7 +1459,8 @@ button.seat-available:hover {
    邪魔にならない大きさにし、開けば短い説明が読める */
 .privacy-note {
   margin: 2px 0 10px;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 1.7;
   color: var(--muted);
 }
 
@@ -1483,8 +1484,8 @@ button.seat-available:hover {
   padding: 12px 14px;
   margin-bottom: 16px;
   text-align: left;
-  line-height: 1.7;
-  font-size: 14px;
+  line-height: 1.8;
+  font-size: 15px;
 }
 
 /* 案内ボックスの隅の小さな星 */
@@ -3357,8 +3358,8 @@ button.seat-available:hover {
   border-radius: 12px;
   background: var(--pink-pale);
   border: 1.5px solid var(--pink-soft);
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 1.7;
   font-weight: 700;
   color: var(--burgundy);
 }
@@ -4534,6 +4535,23 @@ button.sseat-cell:active {
   );
   color: rgba(232, 222, 252, 0.6);
 }
+/* 販売対象外（恒常）: バツ印の格子ハッチ。公演ごとの「販売しない」（斜線）
+   と見分けられるよう、45度と-45度を重ねた格子＋濃い地にする。
+   is-blocked と同時に付くため、後に置いて背景を上書きする */
+.sseat-cell.is-notforsale {
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(232, 222, 252, 0.34) 0 2px,
+      transparent 2px 5px
+    ),
+    repeating-linear-gradient(
+      45deg,
+      rgba(232, 222, 252, 0.34) 0 2px,
+      rgba(10, 6, 24, 0.88) 2px 5px
+    );
+  color: rgba(232, 222, 252, 0.55);
+}
 /* 選択中: 金色に光らせる（R17 の割当席ハイライトと同じ金・同じ鼓動） */
 .sseat-cell.is-selected {
   background: #ffc21f;
@@ -4588,6 +4606,15 @@ button.sseat-cell:active {
     #8d84a3 3px 6px
   );
 }
+.sseat-swatch.is-notforsale {
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(60, 50, 90, 0.55) 0 2px,
+      transparent 2px 5px
+    ),
+    repeating-linear-gradient(45deg, #cfc4de 0 2px, #6d6484 2px 5px);
+}
 
 /* ================= 文字サイズ設定（R27・R36でスタッフ側にも適用） =================
    アプリは px 指定のため OS の文字サイズ設定が効かない。高齢のお客様向けに
@@ -4607,11 +4634,11 @@ button.sseat-cell:active {
   gap: 8px;
   /* 上下の余白は絞る: 予約の入口がファーストビューに入る要件（R16・C-6）と
      両立させるため、バー自体も薄く保つ */
-  margin: 2px 2px 0;
+  margin: 5px 2px 0;
 }
 
 .textsize-label {
-  font-size: var(--fs-14);
+  font-size: 15px;
   font-weight: 700;
   color: var(--burgundy);
 }
@@ -4626,10 +4653,13 @@ button.sseat-cell:active {
 }
 
 .textsize-seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   border: none;
   background: transparent;
   color: var(--muted);
-  font-size: var(--fs-14);
+  font-size: 15px;
   font-weight: 700;
   padding: 4px 16px;
   border-radius: 999px;
@@ -4641,6 +4671,21 @@ button.sseat-cell:active {
 .textsize-seg button[aria-pressed='true'] {
   background: linear-gradient(160deg, var(--pink-soft), var(--pink) 55%, var(--burgundy-soft));
   color: #fff;
+}
+
+/* 切替の効果をボタン自体で示す: 「あ」の大きさがそのまま適用後の
+   文字サイズの目安になる（「標準／大」だけでは伝わりにくいため） */
+.textsize-glyph {
+  line-height: 1;
+  font-weight: 800;
+}
+
+.textsize-glyph.is-sm {
+  font-size: 13px;
+}
+
+.textsize-glyph.is-lg {
+  font-size: 21px;
 }
 
 .app-shell[data-textsize='large'] {
@@ -4874,6 +4919,14 @@ button.sseat-cell:active {
   text-wrap: balance;
 }
 
+.lp-hero-subtitle {
+  margin: 0 0 8px;
+  font-size: var(--fs-16);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--pink);
+}
+
 .lp-catch {
   margin: 0 0 10px;
   font-size: var(--fs-16);
@@ -4896,9 +4949,9 @@ button.sseat-cell:active {
 
 .lp-hero-meta {
   margin: 0 0 4px;
-  font-size: var(--fs-14);
+  font-size: 15px;
   font-weight: 700;
-  line-height: 1.65;
+  line-height: 1.7;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
@@ -4940,7 +4993,7 @@ button.sseat-cell:active {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  font-size: var(--fs-14);
+  font-size: 15px;
   font-weight: 700;
   color: var(--burgundy);
   text-decoration: none;
@@ -4992,8 +5045,8 @@ button.sseat-cell:active {
 
 .lp-step p {
   margin: 0 0 6px;
-  font-size: var(--fs-14);
-  line-height: 1.65;
+  font-size: 15px;
+  line-height: 1.75;
 }
 
 /* あらすじ: 本文と表紙イラストの2カラム */
@@ -5008,14 +5061,37 @@ button.sseat-cell:active {
   min-width: 0;
 }
 
+/* LP の長文は em 基準で一段大きく（標準 16px → 17px 相当）し、
+   「大」設定では土台の拡大に連動してさらに大きくなる */
 .lp-story-text p {
-  line-height: 1.75;
+  font-size: 1.0625em;
+  line-height: 1.9;
+  margin: 0 0 1em;
+}
+
+.lp-about-text p {
+  font-size: 1.0625em;
+  line-height: 1.9;
+  margin: 0 0 1em;
+}
+
+.lp-about-text p:last-child {
+  margin-bottom: 0;
 }
 
 .lp-highlights {
   margin: 0;
   padding-left: 1.2em;
-  line-height: 1.75;
+  font-size: 1.0625em;
+  line-height: 1.9;
+}
+
+.lp-highlights li {
+  margin-bottom: 8px;
+}
+
+.lp-highlights li:last-child {
+  margin-bottom: 0;
 }
 
 .lp-story-art {
@@ -5035,19 +5111,26 @@ button.sseat-cell:active {
 }
 
 /* 公演情報の値側は文章のため通常改行（detail-list の既定に合わせる） */
+.lp-info-list dt {
+  font-size: 15px;
+}
+
 .lp-info-list dd {
   word-break: normal;
+  font-size: 1.0625em;
+  line-height: 1.75;
 }
 
 /* 当日の流れ */
 .lp-flow-list {
   margin: 0;
   padding-left: 1.4em;
-  line-height: 1.75;
+  font-size: 1.0625em;
+  line-height: 1.9;
 }
 
 .lp-flow-list li {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 .lp-flow-when {
@@ -5063,11 +5146,12 @@ button.sseat-cell:active {
   list-style: none;
   margin: 0;
   padding: 0;
-  line-height: 1.7;
+  font-size: 1.0625em;
+  line-height: 1.85;
 }
 
 .lp-history-list li {
-  padding: 7px 0;
+  padding: 9px 0;
   border-bottom: 1.5px dashed var(--line);
 }
 
@@ -5147,6 +5231,7 @@ button.sseat-cell:active {
   display: flex;
   align-items: center;
   padding: 8px 2px;
+  font-size: 1.0625em;
   font-weight: 800;
   color: var(--burgundy);
 }
@@ -5158,8 +5243,9 @@ button.sseat-cell:active {
 }
 
 .lp-faq-item p {
-  margin: 0 0 12px;
-  line-height: 1.7;
+  margin: 0 0 14px;
+  font-size: 1.0625em;
+  line-height: 1.9;
 }
 
 /* 最後の予約CTA */
