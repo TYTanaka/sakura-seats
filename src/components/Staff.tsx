@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   ALL_SEATS,
+  NOT_FOR_SALE_IDS,
   PARENT_ROOM_SEATS,
   SIDE_L_SEATS,
   SIDE_R_SEATS,
@@ -1264,6 +1265,12 @@ function SeatSettings() {
   }
 
   const handleTap = (seatId: string) => {
+    // 販売対象外席（座席数調整で恒常的に外した10席）は切り替え対象外。
+    // 理由をトーストで明示する（無言で反応しない席にしない）
+    if (NOT_FOR_SALE_IDS.has(seatId)) {
+      showToast('この席は販売対象外のため変更できません', 'info')
+      return
+    }
     const status = seatStatus(data, seatId)
     if (status === 'reserved' || status === 'paid') {
       // R21（ラウンド8・S-3）: 占有席タップ時の理由はトーストで出す。
@@ -1294,6 +1301,8 @@ function SeatSettings() {
       <p className="muted">
         「販売しない」席をタップで切り替えます（関係者席・使用しない席など）。
         予約が入っている席は切り替えできません。デフォルトは全席販売です。
+        1階15・16列の10席は「販売対象外」（座席数の調整で常に販売しない席）
+        のため、ここでは変更できません。
       </p>
       <p className="blocked-total-bar" data-blocked-total>
         販売しない席：合計 {blockedTotal}席

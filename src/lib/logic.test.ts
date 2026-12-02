@@ -461,8 +461,24 @@ describe('販売設定（ブロック席）', () => {
     expect(seatStatus(data, '1F-1-3')).toBe('blocked')
     expect(() => reserveOnline(data, ['1F-1-3'])).toThrow()
     const t = totals(data, ALL_IDS)
-    expect(t.blockedSeatCount).toBe(1)
-    expect(t.availableSeatCount).toBe(ALL_IDS.length - 1)
+    // 販売対象外の恒常10席 + 今回ブロックした1席
+    expect(t.blockedSeatCount).toBe(11)
+    expect(t.availableSeatCount).toBe(ALL_IDS.length - 11)
+  })
+
+  it('販売対象外席は常に販売しない（トグル・一括切替でも戻せない）', () => {
+    const data = toggleBlocked(emptyData(), '1F-16-1')
+    expect(seatStatus(data, '1F-16-1')).toBe('blocked')
+    // 販売設定（blocked リスト）の対象にしないため、リストには入らない
+    expect(data.blocked).not.toContain('1F-16-1')
+    const bulk = setBlockedForSeats(emptyData(), ['1F-15-1', '1F-15-26'], false)
+    expect(seatStatus(bulk, '1F-15-1')).toBe('blocked')
+    expect(seatStatus(bulk, '1F-15-26')).toBe('blocked')
+    expect(() => reserveOnline(emptyData(), ['1F-16-1'])).toThrow()
+    // 空状態の集計でも、販売対象外10席は販売しない席に数えられる
+    const t0 = totals(emptyData(), ALL_IDS)
+    expect(t0.blockedSeatCount).toBe(10)
+    expect(t0.availableSeatCount).toBe(ALL_IDS.length - 10)
   })
 
   it('ブロックを外すと再び販売中になる', () => {
@@ -472,10 +488,13 @@ describe('販売設定（ブロック席）', () => {
   })
 
   it('列一括ブロックができる', () => {
-    const row16 = ALL_SEATS.filter((s) => s.id.startsWith('1F-16-')).map((s) => s.id)
-    const data = setBlockedForSeats(emptyData(), row16, true)
-    expect(row16.every((id) => seatStatus(data, id) === 'blocked')).toBe(true)
-    expect(totals(data, ALL_IDS).blockedSeatCount).toBe(8)
+    // 13列（中央のみ16席）を使う。16列は全席が販売対象外で一括切替の対象外
+    const row13 = ALL_SEATS.filter((s) => s.id.startsWith('1F-13-')).map((s) => s.id)
+    expect(row13).toHaveLength(16)
+    const data = setBlockedForSeats(emptyData(), row13, true)
+    expect(row13.every((id) => seatStatus(data, id) === 'blocked')).toBe(true)
+    // 販売対象外の恒常10席 + 13列16席
+    expect(totals(data, ALL_IDS).blockedSeatCount).toBe(26)
   })
 
   it('予約が入っている席はブロックに切り替わらない', () => {
@@ -715,10 +734,10 @@ describe('開場時刻（本日開演カード）', () => {
 })
 
 describe('階ごとの残席数と seatStates（Phase 2）', () => {
-  it('空の状態では全席が残席', async () => {
+  it('空の状態では販売対象外10席を除く全席が残席', async () => {
     const { availableCountByFloor } = await import('./logic')
     const counts = availableCountByFloor(emptyData())
-    expect(counts[1] + counts[2]).toBe(ALL_IDS.length)
+    expect(counts[1] + counts[2]).toBe(ALL_IDS.length - 10)
   })
 
   it('予約すると残席が減る', async () => {
