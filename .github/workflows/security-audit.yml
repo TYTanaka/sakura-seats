@@ -6,14 +6,20 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
-      - run: npm ci
-      - run: npm audit --audit-level=high
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefix web
+      - run: npm audit --prefix web --audit-level=high

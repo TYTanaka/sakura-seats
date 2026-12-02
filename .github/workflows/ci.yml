@@ -2,22 +2,71 @@ name: CI
 
 on:
   pull_request:
+    branches:
+      - main
   push:
-    branches-ignore:
-      - gh-pages
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ticket-sell-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  ticket-sell-rust-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --target test .
+
+  ticket-sell-web-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefix web
+      - run: npm run build --prefix web
+
+  ticket-sell-demo-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_PROJECT_NAME: ticket-sell-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      TICKETS_PORT: '18080'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker compose up --build -d
+      - run: curl --fail --silent --show-error --max-time 3 --retry 30 --retry-all-errors --retry-delay 2 http://127.0.0.1:18080/health
+      - run: python3 tests/smoke.py http://127.0.0.1:18080
+      - if: failure()
+        run: docker compose logs --no-color
+      - if: always()
+        run: docker compose down
+
   test-and-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [ticket-sell-rust-test, ticket-sell-web-build]
+    if: ${{ always() }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run test
-      - run: npm run build
-        env:
-          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+      - env:
+          RUST_RESULT: ${{ needs.ticket-sell-rust-test.result }}
+          WEB_RESULT: ${{ needs.ticket-sell-web-build.result }}
+        run: |
+          test "$RUST_RESULT" = success
+          test "$WEB_RESULT" = success
