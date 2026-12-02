@@ -4,14 +4,19 @@ import { defineConfig } from "vite";
 export default defineConfig(({ mode }) => {
   const publicInfo = mode === "public-info";
   const pages = publicInfo ? ["index.html"] : ["index.html", "tickets.html", "staff.html"];
+  const hiddenSection = publicInfo ? "ticket-app" : "public-reservation";
+  const hiddenSections = new RegExp(
+    String.raw`^[ \t]*<!-- ${hiddenSection}:start -->[\s\S]*?<!-- ${hiddenSection}:end -->\r?\n`,
+    "gm",
+  );
 
   return {
-    plugins: publicInfo ? [{
-      name: "public-info",
+    plugins: [{
+      name: "ticket-site-variants",
       transformIndexHtml(html) {
-        return html.replaceAll(/^[ \t]*<!-- ticket-app:start -->[\s\S]*?<!-- ticket-app:end -->\r?\n/gm, "");
+        return html.replaceAll(hiddenSections, "");
       },
-    }] : [],
+    }],
     build: {
       outDir: publicInfo ? "dist-public" : "dist",
       rolldownOptions: {
