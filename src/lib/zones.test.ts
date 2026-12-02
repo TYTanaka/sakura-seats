@@ -69,15 +69,15 @@ function expectContiguousGroups(seatIds: string[], groups: string[][]) {
 }
 
 describe('ゾーン定義: 席数と振り分け', () => {
-  it('各ゾーンの席数が仕様どおりで、合計461席', () => {
+  it('各ゾーンの席数が仕様どおりで、合計451席', () => {
     const expected: Record<ZoneId, number> = {
       A: 62,
       B: 95,
       C: 72,
       D: 46,
-      E: 24,
+      E: 19,
       F: 46,
-      G: 24,
+      G: 19,
       H: 78,
       I: 14,
     }
@@ -86,7 +86,7 @@ describe('ゾーン定義: 席数と振り分け', () => {
       expect(ZONE_SEAT_IDS[z]).toHaveLength(expected[z])
       total += ZONE_SEAT_IDS[z].length
     }
-    expect(total).toBe(461)
+    expect(total).toBe(451)
   })
 
   it('販売可能な全席がちょうど1つのゾーンに属する', () => {
@@ -99,10 +99,16 @@ describe('ゾーン定義: 席数と振り分け', () => {
     }
     for (const seat of ALL_SEATS) {
       if (SPECIAL_IDS.has(seat.id)) continue
+      // 販売対象外席はどのゾーンにも属さない（席数・割当の対象外）
+      if (seat.notForSale) {
+        expect(zoneOfSeat(seat)).toBeNull()
+        expect(seen.has(seat.id)).toBe(false)
+        continue
+      }
       expect(zoneOfSeat(seat)).not.toBeNull()
       expect(seen.get(seat.id)).toBe(zoneOfSeat(seat))
     }
-    expect(seen.size).toBe(461)
+    expect(seen.size).toBe(451)
   })
 
   it('車椅子席・親子室はどのゾーンにも属さない', () => {
@@ -119,9 +125,14 @@ describe('ゾーン定義: 席数と振り分け', () => {
     expect(zoneOfSeat(seatById('1F-13-10'))).toBe('C') // 13列は中央のみ
     expect(zoneOfSeat(seatById('1F-15-21'))).toBe('C')
     expect(zoneOfSeat(seatById('1F-10-3'))).toBe('D') // 1階左10列
-    expect(zoneOfSeat(seatById('1F-16-2'))).toBe('E') // 1階左16列
+    expect(zoneOfSeat(seatById('1F-15-2'))).toBe('E') // 1階左15列
     expect(zoneOfSeat(seatById('1F-2-24'))).toBe('F') // 1階右2列
-    expect(zoneOfSeat(seatById('1F-16-25'))).toBe('G') // 1階右16列
+    expect(zoneOfSeat(seatById('1F-15-25'))).toBe('G') // 1階右15列
+    // 販売対象外席（1階15・16列の10席）はゾーンに属さない
+    expect(zoneOfSeat(seatById('1F-16-2'))).toBeNull()
+    expect(zoneOfSeat(seatById('1F-16-25'))).toBeNull()
+    expect(zoneOfSeat(seatById('1F-15-1'))).toBeNull()
+    expect(zoneOfSeat(seatById('1F-15-26'))).toBeNull()
     expect(zoneOfSeat(seatById('2F-22-12'))).toBe('H')
     expect(zoneOfSeat(seatById('2F-SIDE-L-3'))).toBe('I')
     expect(zoneOfSeat(seatById('2F-SIDE-R-7'))).toBe('I')
@@ -139,7 +150,7 @@ describe('ゾーン空き状況', () => {
     }
   })
 
-  it('満席ゾーンは soldOut、全ゾーン合計の空席は461', () => {
+  it('満席ゾーンは soldOut、全ゾーン合計の空席は451', () => {
     const data = blockSeats(emptyData(), ZONE_SEAT_IDS.E)
     const a = zoneAvailability(data, 'E')
     expect(a.available).toBe(0)
@@ -147,16 +158,17 @@ describe('ゾーン空き状況', () => {
     expect(a.low).toBe(false)
     let total = 0
     for (const z of ZONE_IDS) total += countAvailableInZone(data, z)
-    expect(total).toBe(461 - 24)
+    expect(total).toBe(451 - 19)
   })
 
-  it('全体の空席数（R24・R-1）はゾーン別残席＋車椅子・親子室で、初期状態は469', () => {
-    expect(totalAvailableSeats(emptyData())).toBe(469)
+  it('全体の空席数（R24・R-1）はゾーン別残席＋車椅子・親子室で、初期状態は459', () => {
+    // ゾーン451席＋車椅子2＋親子室6（販売対象外10席は数えない）
+    expect(totalAvailableSeats(emptyData())).toBe(459)
   })
 
   it('全体の空席数は未割当ホールド（カウントホールド）を差し引く', () => {
     const withHolds: AppData = { ...emptyData(), zoneHolds: { C: 2, A: 3 } }
-    expect(totalAvailableSeats(withHolds)).toBe(469 - 5)
+    expect(totalAvailableSeats(withHolds)).toBe(459 - 5)
     // ゾーン別表示との一致（計算経路の1本化）
     let sum = 0
     for (const z of ZONE_IDS) sum += zoneAvailability(withHolds, z).available
@@ -164,12 +176,12 @@ describe('ゾーン空き状況', () => {
   })
 
   it('全体の空席数は割当済みの席も差し引く（二重に数えない）', () => {
-    // ゾーンEを全席ブロック → 461-24 + 車椅子2 + 親子室6
+    // ゾーンEを全席ブロック → 451-19 + 車椅子2 + 親子室6
     const data = blockSeats(emptyData(), ZONE_SEAT_IDS.E)
-    expect(totalAvailableSeats(data)).toBe(469 - 24)
+    expect(totalAvailableSeats(data)).toBe(459 - 19)
     // 車椅子席を1席ブロックすると、その分だけ減る
     const data2 = blockSeats(emptyData(), [WHEELCHAIR_SEATS[0].id])
-    expect(totalAvailableSeats(data2)).toBe(468)
+    expect(totalAvailableSeats(data2)).toBe(458)
   })
 
   it('残りわずかは「残り10席以下」で判定する', () => {
@@ -283,6 +295,18 @@ describe('ゾーン自動割当: 基本', () => {
 
   it('人数が0以下なら割当なし', () => {
     expect(assignZoneSeats(emptyData(), 'B', 0)).toBeNull()
+  })
+
+  it('販売対象外席は、販売設定で塞がなくても割り当てられない', () => {
+    // ゾーンEで「16列（全席が販売対象外）＋15列の販売対象2席」だけを
+    // 販売中にする。対象外席は data.blocked に入っていなくても、
+    // notForSale の仕組みだけで割当・空席数から外れることを確かめる
+    const data = onlyAvailable(['1F-16-1', '1F-16-2', '1F-16-3', '1F-16-4', '1F-15-2', '1F-15-3'])
+    expect(data.blocked).not.toContain('1F-16-1')
+    expect(countAvailableInZone(data, 'E')).toBe(2)
+    const a = assignZoneSeats(data, 'E', 2)
+    expect(a!.seatIds).toEqual(['1F-15-2', '1F-15-3'])
+    expect(assignZoneSeats(data, 'E', 3)).toBeNull()
   })
 
   it('除外した席（SEAT_TAKEN再割当用）は使わず、同じゾーンで組み直す', () => {
