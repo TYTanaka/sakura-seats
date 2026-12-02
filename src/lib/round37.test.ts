@@ -61,9 +61,10 @@ describe('R37: zoneAtPoint（座席表は提示用、タップはゾーン単位
     expect(zoneAtPoint(layout, x2, y2)).toBe('A')
   })
 
-  it('車椅子席・親子室の上はゾーン選択にならない（null）', () => {
+  it('車椅子席・親子室・販売対象外席の上はゾーン選択にならない（null）', () => {
     const neutral = layout.cells.filter((c) => c.zone === null)
-    expect(neutral.length).toBe(8)
+    // 車椅子2＋親子室6＋販売対象外10
+    expect(neutral.length).toBe(18)
     for (const c of neutral) {
       expect(zoneAtPoint(layout, c.cx, c.cy)).toBeNull()
     }

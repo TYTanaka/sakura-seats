@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { ALL_SEATS } from '../data/seats'
+import { ALL_SEATS, NOT_FOR_SALE_IDS } from '../data/seats'
 import { emptyData, setBlockedForSeats, type AppData } from './logic'
 import { ZONE_SEAT_IDS, type ZoneId } from './zones'
 import { buildZoneMap, buildZoneMapLayout, zoneAnchors } from './zoneMap'
 
 const EXPECTED: Record<ZoneId, number> = {
-  A: 62, B: 95, C: 72, D: 46, E: 24, F: 46, G: 24, H: 78, I: 14,
+  A: 62, B: 95, C: 72, D: 46, E: 19, F: 46, G: 19, H: 78, I: 14,
 }
 
 function allCells(data: AppData) {
@@ -23,13 +23,21 @@ describe('ゾーン選択マップのモデル', () => {
         [...ZONE_SEAT_IDS[z]].sort(),
       )
     }
-    // 車椅子2＋親子室6はどのゾーンにも属さない
-    expect(cells.filter((c) => c.zone === null).length).toBe(8)
+    // 車椅子2＋親子室6＋販売対象外10はどのゾーンにも属さない
+    expect(cells.filter((c) => c.zone === null).length).toBe(18)
   })
 
-  it('空きホールでは全席 available', () => {
+  it('空きホールでは販売対象外10席だけが blocked で、他は全席 available', () => {
     const cells = allCells(emptyData())
-    expect(cells.every((c) => c.status === 'available')).toBe(true)
+    const blocked = cells.filter((c) => c.status === 'blocked')
+    expect(blocked.map((c) => c.seatId).sort()).toEqual(
+      [...NOT_FOR_SALE_IDS].sort(),
+    )
+    expect(
+      cells
+        .filter((c) => c.status !== 'blocked')
+        .every((c) => c.status === 'available'),
+    ).toBe(true)
   })
 
   it('販売終了にした席は blocked として反映される', () => {
@@ -96,7 +104,7 @@ describe('公式図レイアウト（R13）', () => {
     for (const z of Object.keys(EXPECTED) as ZoneId[]) {
       expect(layout.cells.filter((c) => c.zone === z).length).toBe(EXPECTED[z])
     }
-    expect(layout.cells.filter((c) => c.zone === null).length).toBe(8)
+    expect(layout.cells.filter((c) => c.zone === null).length).toBe(18)
     for (const c of layout.cells) {
       expect(c.cx).toBeGreaterThan(0)
       expect(c.cx).toBeLessThan(layout.width)

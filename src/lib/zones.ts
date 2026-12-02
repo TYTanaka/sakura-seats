@@ -10,13 +10,17 @@
  * - B: 1階 中央ブロック 5〜10列（95席）= おすすめ席ゾーン
  * - C: 1階 中央ブロック 11〜15列（72席）
  * - D: 1階 左ブロック 1〜10列（46席）
- * - E: 1階 左ブロック 11〜16列（24席）
+ * - E: 1階 左ブロック 11〜16列（19席）
  * - F: 1階 右ブロック 1〜10列（46席）
- * - G: 1階 右ブロック 11〜16列（24席）
+ * - G: 1階 右ブロック 11〜16列（19席）
  * - H: 2階 通常席 21〜23列（78席）
  * - I: 2階 サイド席 L/R（14席）
- * 合計 461席。車椅子席（2）・親子室（6）はどのゾーンにも含めない
+ * 合計 451席（会場公表の固定席数と一致）。車椅子席（2）・親子室（6）は
+ * どのゾーンにも含めない
  * （R38: 申込時に「希望」として受け付け、受付時の割当で専用席を割り当てる）。
+ * 販売対象外席（data/seats.ts の NOT_FOR_SALE_IDS: 1階15・16列の10席）も
+ * どのゾーンにも含めない。図面上の席数は E・G とも24席だが、対象外の
+ * 5席ずつ（16列の全席と15列の両端）を除いた19席が販売対象になる。
  * 料金はゾーンによらず一律（券種のみで決まる）。
  *
  * 割当ルール（ゾーン内）:
@@ -84,9 +88,13 @@ export const ZONE_DEF_BY_ID: ReadonlyMap<ZoneId, ZoneDef> = new Map(
   ZONE_DEFS.map((z) => [z.id, z]),
 )
 
-/** 席が属するゾーン。車椅子席・親子室は null（どのゾーンにも属さない） */
+/**
+ * 席が属するゾーン。車椅子席・親子室・販売対象外席は null
+ * （どのゾーンにも属さず、席数・空席数・自動割当の対象にならない）
+ */
 export function zoneOfSeat(seat: SeatDef): ZoneId | null {
   if (seat.kind === 'wheelchair' || seat.kind === 'parentRoom') return null
+  if (seat.notForSale) return null
   if (seat.floor === 2) return seat.kind === 'side' ? 'I' : 'H'
   const row = seat.row ?? 0
   if (seat.block === 'center') return row <= 4 ? 'A' : row <= 10 ? 'B' : 'C'
@@ -247,9 +255,13 @@ function buildZoneSegments(): Record<ZoneId, Segment[]> {
   for (const layout of [ROW_LAYOUT_1F, ROW_LAYOUT_2F]) {
     for (const row of layout) {
       for (const block of row.blocks) {
-        if (block.seats.length === 0) continue
-        const z = zoneOfSeat(block.seats[0])
-        if (z) out[z].push({ seatIds: block.seats.map((s) => s.id) })
+        // 販売対象外席はセグメントから除く（割当の連続席の対象にしない）。
+        // 対象外席はすべてブロックの端か列全体のため、残りの席の
+        // 物理的な連続性は変わらない（1階15列の左右端・16列の全席）
+        const seats = block.seats.filter((s) => !s.notForSale)
+        if (seats.length === 0) continue
+        const z = zoneOfSeat(seats[0])
+        if (z) out[z].push({ seatIds: seats.map((s) => s.id) })
       }
     }
   }
