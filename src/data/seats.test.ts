@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   ALL_SEATS,
+  NOT_FOR_SALE_IDS,
+  NOT_FOR_SALE_SEATS,
   PARENT_ROOM_SEATS,
   RESTRICTED_VIEW_SEATS,
   SEATS_1F_NORMAL,
@@ -111,6 +113,55 @@ describe('座席データの整合性（公式座席表PDFの転記仕様）', (
     expect(seatById('WC-L').label).toBe('車椅子席 L')
     expect(seatById('WC-R').label).toBe('車椅子席 R')
     expect(seatById('OYAKO-2').label).toBe('親子室 2番')
+  })
+})
+
+describe('販売対象外席（座席数調整・2026-12-02）', () => {
+  it('対象は1F 15・16列の10席ちょうど', () => {
+    const expected = [
+      '1F-16-1',
+      '1F-16-2',
+      '1F-16-3',
+      '1F-16-4',
+      '1F-16-23',
+      '1F-16-24',
+      '1F-16-25',
+      '1F-16-26',
+      '1F-15-1',
+      '1F-15-26',
+    ]
+    expect([...NOT_FOR_SALE_IDS].sort()).toEqual([...expected].sort())
+    expect(NOT_FOR_SALE_SEATS.map((s) => s.id).sort()).toEqual(
+      [...expected].sort(),
+    )
+    for (const id of expected) {
+      expect(seatById(id).notForSale, id).toBe(true)
+    }
+  })
+
+  it('販売対象は 1F 359 / 2F 92 / 合計 451 で公式数と一致する', () => {
+    const sellable = ALL_SEATS.filter(
+      (s) => s.kind === 'normal' || s.kind === 'side',
+    ).filter((s) => !s.notForSale)
+    expect(sellable.filter((s) => s.floor === 1)).toHaveLength(359)
+    expect(sellable.filter((s) => s.floor === 2)).toHaveLength(92)
+    expect(sellable).toHaveLength(451)
+  })
+
+  it('対象外はすべて1Fの15・16列で、特殊席・2Fは対象外でない', () => {
+    for (const seat of ALL_SEATS) {
+      if (seat.notForSale) {
+        expect(seat.floor).toBe(1)
+        expect(seat.row === 15 || seat.row === 16).toBe(true)
+      }
+    }
+    for (const seat of [...WHEELCHAIR_SEATS, ...PARENT_ROOM_SEATS, ...SEATS_2F]) {
+      expect(seat.notForSale).toBe(false)
+    }
+    // 15列の両端以外（2〜25番）と16列以外の列は販売対象のまま
+    expect(seatById('1F-15-2').notForSale).toBe(false)
+    expect(seatById('1F-15-25').notForSale).toBe(false)
+    expect(seatById('1F-14-1').notForSale).toBe(false)
   })
 })
 

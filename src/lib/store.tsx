@@ -9,19 +9,30 @@ import {
   type ReactNode,
 } from 'react'
 import {
+  assignSeatsToReservation,
   cancelReservation,
   checkInByToken as applyCheckInByToken,
+  clearReservationSeats,
   createReservation,
+  createWaitlistEntry,
+  createZoneReservation,
   emptyData,
   findReservationByCodePhone,
+  isUnassignedZoneBooking,
+  isValidPhone,
+  isZoneBooking,
   normalizeAppData,
+  normalizePhone,
+  removeWaitlistEntry,
   selfCancelEligibility,
   setBlockedForSeats,
   setCheckedIn,
   setPaid,
+  setRefunded,
   toggleBlocked,
   uncancelReservation as applyUncancelReservation,
   updatePerformance,
+  type AccessNeed,
   type AppData,
   type CheckInResult,
   type NewReservationInput,
@@ -29,7 +40,18 @@ import {
   type Reservation,
   type SelfCancelResult,
   type UncancelResult,
+  type WaitlistEntry,
 } from './logic'
+import {
+  manualAssignmentError,
+  planListCheckIn,
+  planReservationAssignment,
+  zoneAvailability,
+  zoneUncancelBlock,
+  type ZoneId,
+} from './zones'
+// 注: 席の割当計画は R38 から planReservationAssignment（希望込み）に統一した
+import { getCurrentOperator } from './operator'
 import { cloudEnabled } from './config'
 import { isStaleRevision, nextRevision, parseRevision } from './revision'
 import type { StaffAllowlist } from './staffAuth'
@@ -55,6 +77,31 @@ export interface CheckInOutcome {
   checkedInAt: string | null
 }
 
+/**
+ * ゾーン予約の申込入力（R12）。
+ * お客様は席を選ばない: ゾーンと人数（券種の並び）だけを申し込み、
+ * 実際の席は支払い時に割り当てる。
+ */
+export interface ZoneBookingInput {
+  zone: ZoneId
+  /** 人数分の券種ID（1人目から順に） */
+  typeIds: string[]
+  name: string
+  phone: string
+  note: string
+  /** 座席の希望（R38・車椅子席/親子室） */
+  accessNeeds?: AccessNeed[]
+}
+
+/** キャンセル待ち登録の入力（R38） */
+export interface WaitlistInput {
+  /** 希望ゾーン。null は「どこでもよい」 */
+  zone: ZoneId | null
+  partySize: number
+  name: string
+  phone: string
+}
+
 export interface Store {
   data: AppData
   mode: 'local' | 'cloud'
@@ -74,6 +121,13 @@ export interface Store {
    */
   syncState: 'ok' | 'reconnecting' | 'offline'
   reserve: (input: NewReservationInput) => Promise<Reservation>
+  /**
+   * ゾーン予約を申し込む（R12）。席は割り当てない。
+   * クラウド: book_zone RPC が収容判定（カウントホールド）まで原子的に行う。
+   * ローカル: zoneAvailability で残席を確認してから作成する。
+   * 満席の場合は「満席」を含む文面の例外を投げる。
+   */
+  reserveZone: (input: ZoneBookingInput) => Promise<Reservation>
   cancel: (reservationId: string) => Promise<void>
   /**
    * キャンセルの取り消し（スタッフ操作）。結果コードを返す。
@@ -87,11 +141,35 @@ export interface Store {
    * QR受付: トークンを検証して受付する（R7）。
    * クラウド: staff_check_in RPC がサーバ検証する（未適用なら SERVER_PENDING）。
    * ローカル: checkInByToken（logic）と同じ規則で端末内検証する。
+   * R17: ゾーン予約で席が未割当なら、受付と同時にゾーン内で席を割り当てる
+   * （支払い状態は変えない）。席を用意できない場合は受付せず例外を投げる。
    */
   checkInByToken: (token: string) => Promise<CheckInOutcome>
   setPaid: (reservationId: string, value: boolean) => Promise<void>
+  /**
+   * ゾーン予約に席を手で割り当てる（R25・ラウンド10 S-1）。
+   * 支払い・来場の状態は変えず、席だけを確定する。対象は未割当の
+   * ゾーン予約のみで、検証（ゾーン内・空席・人数一致）は
+   * zones.manualAssignmentError と同一基準（クラウドではサーバの
+   * staff_assign_seats RPC が再検証する）。問題があれば理由を例外で投げる。
+   */
+  assignSeats: (reservationId: string, seatIds: string[]) => Promise<void>
   /** 受付完了ワンタップ: 支払い済み＋来場済みを一度に設定する */
   completeReception: (reservationId: string) => Promise<void>
+  /**
+   * 返金済みの記録（R38・公演中止時の返金管理）。
+   * ローカル: setRefunded（logic）で記録する。
+   * クラウド: staff_update_reservation の p_refunded で記録する。
+   */
+  setRefunded: (reservationId: string, value: boolean) => Promise<void>
+  /**
+   * キャンセル待ちを登録する（R38）。電話番号は正規化して保存する。
+   * クラウド: add_waitlist RPC が検証（電話形式・同一電話の上限）まで行う。
+   * ローカル: 同じ規則で検証してから端末内に記録する。
+   */
+  joinWaitlist: (input: WaitlistInput) => Promise<WaitlistEntry>
+  /** キャンセル待ちを取り下げる（スタッフ操作。連絡済み・不要分） */
+  removeWaitlist: (entryId: string) => Promise<void>
   toggleBlocked: (seatId: string) => Promise<void>
   setBlockedForSeats: (seatIds: string[], blocked: boolean) => Promise<void>
   /** 公演設定と予約締切をまとめて保存する */
@@ -312,18 +390,75 @@ function LocalStoreProvider({ children }: { children: ReactNode }) {
         setData(result.data)
         return result.reservation
       },
+      reserveZone: async (input) => {
+        refreshIfStale()
+        // 収容判定: ゾーンの残席（未割当ホールド差し引き後）が人数未満なら満席
+        const avail = zoneAvailability(dataRef.current, input.zone)
+        if (avail.available < input.typeIds.length) {
+          throw new Error('このゾーンは満席です。他のゾーンをお選びください')
+        }
+        const result = createZoneReservation(dataRef.current, {
+          zone: input.zone,
+          typeIds: input.typeIds,
+          name: input.name,
+          phone: input.phone,
+          note: input.note,
+          accessNeeds: input.accessNeeds,
+        })
+        // reserve と同じく、保存できて初めて「予約完了」とする
+        const rev = nextRevision(revRef.current)
+        if (!persistAll(result.data, rev)) {
+          setPersistFailed(true)
+          throw new Error(
+            '端末への保存に失敗したため、予約を完了できませんでした。端末の空き容量を確認して、もう一度お試しください',
+          )
+        }
+        revRef.current = rev
+        setPersistFailed(false)
+        dataRef.current = result.data
+        setData(result.data)
+        return result.reservation
+      },
       cancel: async (reservationId) => {
         mutate((prev) => cancelReservation(prev, reservationId))
       },
       uncancelReservation: async (reservationId) => {
         // 他タブの更新を取り込んでから判定し直す（席の占有は最新状態で見る）
         refreshIfStale()
+        const target = dataRef.current.reservations.find((r) => r.id === reservationId)
+        if (!target) return 'NOT_FOUND' as UncancelResult
+        if (!target.cancelled) return 'NOT_CANCELLED' as UncancelResult
+        // R38（M1）: 未割当のゾーン予約は、復活で増えるホールドがゾーンの
+        // 残席を超えるならオーバーセルになるため拒否する
+        if (zoneUncancelBlock(dataRef.current, target) === 'ZONE_FULL') {
+          return 'ZONE_FULL' as UncancelResult
+        }
         const { data: next, result } = applyUncancelReservation(dataRef.current, reservationId)
         if (result === 'OK') commit(next)
         return result
       },
       setCheckedIn: async (reservationId, value) => {
-        mutate((prev) => setCheckedIn(prev, reservationId, value))
+        // R34（ラウンド13・R13-1）: 一覧からの来場チェックインも QR 受付と
+        // 揃え、未割当のゾーン予約は席を詰めてから来場にする。席を用意
+        // できない場合は例外にして、来場済みにはしない（理由はトーストで
+        // スタッフに伝わり、手動指定へ誘導する）
+        const target = dataRef.current.reservations.find((r) => r.id === reservationId)
+        if (value && target && !target.cancelled) {
+          const plan = planListCheckIn(dataRef.current, target)
+          if (plan.kind === 'blocked') throw new Error(plan.reason)
+          if (plan.kind === 'assign') {
+            mutate((prev) =>
+              setCheckedIn(
+                assignSeatsToReservation(prev, reservationId, plan.seatIds),
+                reservationId,
+                true,
+                getCurrentOperator(),
+              ),
+            )
+            return
+          }
+        }
+        mutate((prev) => setCheckedIn(prev, reservationId, value, getCurrentOperator()))
       },
       checkInByToken: async (token) => {
         // 他タブの更新を取り込んでから判定し直す（二重受付の防止）
@@ -331,8 +466,38 @@ function LocalStoreProvider({ children }: { children: ReactNode }) {
         const { data: next, result, reservation } = applyCheckInByToken(
           dataRef.current,
           token,
+          new Date(),
+          getCurrentOperator(),
         )
-        if (result === 'OK') commit(next)
+        if (result !== 'OK') {
+          return {
+            result,
+            reservation,
+            checkedInAt: reservation?.checkedInAt ?? null,
+          }
+        }
+        // R17: ゾーン予約で席が未割当なら、受付と同時に席を決める
+        // （支払い時と同じ詰め方。支払い状態は触らない）。
+        // 席を用意できない場合は受付を取り消して（commit しない）例外にする
+        if (reservation && isUnassignedZoneBooking(reservation)) {
+          // R38: 希望がある予約は専用席（車椅子席・親子室）も含めて割り当てる
+          const seatIds = planReservationAssignment(next, reservation)
+          if (!seatIds) {
+            throw new Error(
+              '席を自動で割り当てできませんでした（このゾーンに空席が足りません）。受付一覧から席を確認して、手動で受付してください',
+            )
+          }
+          const withSeats = assignSeatsToReservation(next, reservation.id, seatIds)
+          commit(withSeats)
+          const updated =
+            withSeats.reservations.find((r) => r.id === reservation.id) ?? null
+          return {
+            result,
+            reservation: updated,
+            checkedInAt: updated?.checkedInAt ?? null,
+          }
+        }
+        commit(next)
         return {
           result,
           reservation,
@@ -340,12 +505,132 @@ function LocalStoreProvider({ children }: { children: ReactNode }) {
         }
       },
       setPaid: async (reservationId, value) => {
-        mutate((prev) => setPaid(prev, reservationId, value))
+        refreshIfStale()
+        const target = dataRef.current.reservations.find((r) => r.id === reservationId)
+        // R12: ゾーン予約の支払い = 席の確定。ゾーン内の空席から詰めて
+        // 割り当ててから支払い済みにする。割り当てられなければ例外にし、
+        // 支払い済みにはしない（スタッフに理由が伝わる）
+        if (target && isUnassignedZoneBooking(target) && value && !target.cancelled) {
+          // R38: 希望がある予約は専用席を先に割り当てる
+          const seatIds = planReservationAssignment(dataRef.current, target)
+          if (!seatIds) {
+            throw new Error(
+              'このゾーンに割り当てられる席がありません（空席が不足しています）。支払い済みにはしませんでした',
+            )
+          }
+          mutate((prev) =>
+            setPaid(
+              assignSeatsToReservation(prev, reservationId, seatIds),
+              reservationId,
+              true,
+              getCurrentOperator(),
+            ),
+          )
+          return
+        }
+        // R12: ゾーン予約を未払いに戻すと、割り当てた席も解放する
+        // R21（ラウンド8・S-2）: ただし来場済みの予約は席を解放しない。
+        // お客様が座っている可能性がある席の押さえを消すと二重割当になる。
+        // 席は保持したまま支払いだけ戻す（席の状態は paid=false により
+        // 「予約済み」に戻る）。解放は来場を取り消してから行う
+        if (
+          target &&
+          isZoneBooking(target) &&
+          !value &&
+          target.paid &&
+          target.seatIds.length > 0
+        ) {
+          if (target.checkedIn) {
+            mutate((prev) => setPaid(prev, reservationId, false, getCurrentOperator()))
+            return
+          }
+          mutate((prev) =>
+            setPaid(
+              clearReservationSeats(prev, reservationId),
+              reservationId,
+              false,
+              getCurrentOperator(),
+            ),
+          )
+          return
+        }
+        mutate((prev) => setPaid(prev, reservationId, value, getCurrentOperator()))
+      },
+      assignSeats: async (reservationId, seatIds) => {
+        // R25: 席の手動指定。支払い・来場には触らず席だけを確定する。
+        // 検証は manualAssignmentError（サーバ RPC と同一基準）で行い、
+        // 問題があれば理由を投げて何も変えない
+        refreshIfStale()
+        const target = dataRef.current.reservations.find((r) => r.id === reservationId)
+        if (!target) throw new Error('予約が見つかりません')
+        const problem = manualAssignmentError(dataRef.current, target, seatIds)
+        if (problem) throw new Error(problem)
+        mutate((prev) => assignSeatsToReservation(prev, reservationId, seatIds))
       },
       completeReception: async (reservationId) => {
+        refreshIfStale()
+        const target = dataRef.current.reservations.find((r) => r.id === reservationId)
+        // R12: 未割当のゾーン予約の受付完了は、席の割当＋支払い＋来場を一度に行う
+        if (target && isUnassignedZoneBooking(target) && !target.cancelled) {
+          // R38: 希望がある予約は専用席を先に割り当てる
+          const seatIds = planReservationAssignment(dataRef.current, target)
+          if (!seatIds) {
+            throw new Error(
+              'このゾーンに割り当てられる席がありません（空席が不足しています）。受付完了にはしませんでした',
+            )
+          }
+          mutate((prev) =>
+            setCheckedIn(
+              setPaid(
+                assignSeatsToReservation(prev, reservationId, seatIds),
+                reservationId,
+                true,
+                getCurrentOperator(),
+              ),
+              reservationId,
+              true,
+              getCurrentOperator(),
+            ),
+          )
+          return
+        }
         mutate((prev) =>
-          setCheckedIn(setPaid(prev, reservationId, true), reservationId, true),
+          setCheckedIn(
+            setPaid(prev, reservationId, true, getCurrentOperator()),
+            reservationId,
+            true,
+            getCurrentOperator(),
+          ),
         )
+      },
+      // R38: 返金済みの記録（公演中止時の返金管理）
+      setRefunded: async (reservationId, value) => {
+        mutate((prev) => setRefunded(prev, reservationId, value))
+      },
+      // R38: キャンセル待ち登録（ローカル）。クラウドと同じ規則で検証する
+      joinWaitlist: async (input) => {
+        refreshIfStale()
+        const phone = normalizePhone(input.phone)
+        if (!isValidPhone(phone)) {
+          throw new Error('電話番号の形式が正しくありません')
+        }
+        const samePhone = dataRef.current.waitlist.filter(
+          (w) => w.phone === phone,
+        ).length
+        if (samePhone >= 3) {
+          throw new Error('この電話番号でのキャンセル待ち登録は、すでにいくつかいただいています')
+        }
+        const result = createWaitlistEntry(dataRef.current, {
+          zone: input.zone,
+          partySize: input.partySize,
+          name: input.name,
+          phone,
+        })
+        mutate(() => result.data)
+        return result.entry
+      },
+      removeWaitlist: async (entryId) => {
+        mutate((prev) => removeWaitlistEntry(prev, entryId))
       },
       toggleBlocked: async (seatId) => {
         mutate((prev) => toggleBlocked(prev, seatId))

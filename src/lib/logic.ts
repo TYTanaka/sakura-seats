@@ -1,4 +1,4 @@
-import { ALL_SEATS, SEAT_BY_ID, type Floor } from '../data/seats'
+import { ALL_SEATS, NOT_FOR_SALE_IDS, SEAT_BY_ID, type Floor } from '../data/seats'
 import { generateQrToken, isQrToken } from './qrToken'
 
 /**
@@ -40,6 +40,41 @@ export interface Performance {
 }
 
 export type ReservationSource = 'online' | 'door'
+
+/**
+ * 座席の希望（R38）: 車椅子席・親子室はゾーンに属さない専用席のため、
+ * ゾーン予約とは別に「希望」として申込時に受け付け、受付時の割当で
+ * 専用席を割り当てられるようにする。値は DB の access_needs（text[]）と一致。
+ */
+export type AccessNeed = 'wheelchair' | 'parentRoom'
+
+export const ACCESS_NEEDS: AccessNeed[] = ['wheelchair', 'parentRoom']
+
+export const ACCESS_NEED_LABELS: Record<AccessNeed, string> = {
+  wheelchair: '車椅子席',
+  parentRoom: '親子室',
+}
+
+/** 希望の正規化: 'wheelchair' / 'parentRoom' の文字列だけを重複なく拾う */
+export function normalizeAccessNeeds(raw: unknown): AccessNeed[] {
+  if (!Array.isArray(raw)) return []
+  const out: AccessNeed[] = []
+  for (const value of raw) {
+    if (
+      (value === 'wheelchair' || value === 'parentRoom') &&
+      !out.includes(value)
+    ) {
+      out.push(value)
+    }
+  }
+  return out
+}
+
+/** 希望の表示文（「車椅子席・親子室」の形。無ければ空文字） */
+export function accessNeedsSummary(needs: readonly AccessNeed[] | undefined): string {
+  if (!needs || needs.length === 0) return ''
+  return needs.map((n) => ACCESS_NEED_LABELS[n]).join('・')
+}
 
 /** 予約の明細行：席ごとの券種スナップショット */
 export interface ReservationItem {
@@ -87,6 +122,54 @@ export interface Reservation {
   perfDate?: string
   /** 予約時点の公演名スナップショット。QR受付の公演照合用 */
   perfName?: string
+  /**
+   * ゾーン予約のゾーンID（R12・'A'〜'I'）。未設定は従来型の予約
+   * （席が予約時点で確定している予約・当日販売）。
+   * ゾーン予約は支払いまで明細の seatId が空文字＝席未確定で、
+   * 支払い時に席が割り当てられて初めて seatIds が入る。
+   */
+  zone?: string
+  /**
+   * 座席の希望（R38）: 車椅子席・親子室の希望。申込時に受け付け、
+   * 受付時の割当で専用席を割り当てるために使う。希望なしは未設定/空。
+   */
+  accessNeeds?: AccessNeed[]
+  /**
+   * 返金済みかどうか（R38・公演中止時の返金管理用）。
+   * 支払済みの予約に対してスタッフが返金したら記録する。
+   */
+  refunded?: boolean
+  /** 返金済みにした日時 ISO（未返金は null/未設定） */
+  refundedAt?: string | null
+  /**
+   * 受付（来場チェックイン）を処理した担当者名（R38）。
+   * スタッフ画面で選択中の担当者（販売者リスト流用）が記録される。
+   * 記録がない予約・担当者未選択時は未設定。
+   */
+  checkedInBy?: string
+  /**
+   * 支払い確定を処理した担当者名（R38）。checkedInBy と同じ作法。
+   * 集計の「担当者別内訳（受取）」の根拠になる。
+   */
+  paidBy?: string
+}
+
+/**
+ * キャンセル待ちの登録（R38）。完売時に観客がゾーン＋人数＋電話番号で
+ * 登録し、スタッフがキャンセル発生時に電話連絡するための一覧。
+ * 通知送信は行わない（一覧までが役割）。
+ */
+export interface WaitlistEntry {
+  /** 登録番号 WL-0001 形式 */
+  id: string
+  /** 希望ゾーン（'A'〜'I'）。null は「どこでもよい」 */
+  zone: string | null
+  /** 人数（1〜8） */
+  partySize: number
+  name: string
+  /** 正規化済みの電話番号（数字のみ） */
+  phone: string
+  createdAt: string
 }
 
 export interface AppData {
@@ -107,6 +190,17 @@ export interface AppData {
    * （お客様画面では他人の予約明細を持たないため）。
    */
   seatStates?: Record<string, 'reserved' | 'sold'>
+  /**
+   * クラウドモード専用（R12）: ゾーンごとの「未割当ホールド人数」の集計。
+   * サーバの get_public_state が集計だけを返す（誰の予約かは含まない）。
+   * ゾーン残席の計算に使う。ローカルモードでは未設定で、
+   * reservations から同じ数を導出する（zones.ts の zoneAvailability）。
+   */
+  zoneHolds?: Record<string, number>
+  /** キャンセル待ち登録の一覧（R38） */
+  waitlist: WaitlistEntry[]
+  /** キャンセル待ちの採番カウンタ（R38） */
+  waitlistSeq: number
 }
 
 export type SeatStatus = 'available' | 'reserved' | 'paid' | 'blocked'
@@ -152,6 +246,8 @@ export function emptyData(): AppData {
     blocked: [],
     seq: 0,
     bookingDeadline: null,
+    waitlist: [],
+    waitlistSeq: 0,
   }
 }
 
@@ -263,6 +359,10 @@ export function normalizeReservation(
   const id = asString(rec.id, '')
   if (!id) return null
 
+  /** R12: ゾーン予約のゾーンID（従来型の予約には無い） */
+  const zone =
+    typeof rec.zone === 'string' && rec.zone.trim() ? rec.zone.trim() : undefined
+
   const rawItems = Array.isArray(rec.items) ? rec.items : []
   const itemSeatIds: string[] = []
   const items: ReservationItem[] = []
@@ -271,7 +371,9 @@ export function normalizeReservation(
     const itemRec = asRecord(rawItem)
     const seatId = itemRec ? asString(itemRec.seatId, '') : ''
     const price = itemRec ? asPrice(itemRec.price) : null
-    if (!itemRec || !seatId || price === null) {
+    // seatId はゾーン予約（未割当）では空文字が正しい形なので、
+    // 空そのものは不正にしない（価格が読めない明細だけを不正とする）
+    if (!itemRec || price === null) {
       itemsValid = false
       break
     }
@@ -284,15 +386,28 @@ export function normalizeReservation(
     })
   }
 
-  const seatIds = Array.isArray(rec.seatIds)
-    ? rec.seatIds.filter((s): s is string => typeof s === 'string' && s.length > 0)
-    : itemSeatIds
-  if (seatIds.length === 0) return null
+  const seatIds = (
+    Array.isArray(rec.seatIds)
+      ? rec.seatIds.filter((s): s is string => typeof s === 'string' && s.length > 0)
+      : itemSeatIds
+  ).filter((s) => s.length > 0)
+
+  // R12: ゾーン予約で席がまだ割り当たっていない形（明細はあるが席が無い）
+  const isUnassignedZone =
+    zone !== undefined &&
+    seatIds.length === 0 &&
+    itemsValid &&
+    items.length > 0 &&
+    items.every((i) => i.seatId === '')
+  if (seatIds.length === 0 && !isUnassignedZone) return null
 
   const recordedAmount = asPrice(rec.amount)
   let finalItems: ReservationItem[]
   let amount: number
-  if (itemsValid && JSON.stringify(itemSeatIds) === JSON.stringify(seatIds)) {
+  if (isUnassignedZone) {
+    finalItems = items
+    amount = recordedAmount ?? items.reduce((sum, i) => sum + i.price, 0)
+  } else if (itemsValid && JSON.stringify(itemSeatIds) === JSON.stringify(seatIds)) {
     const itemsSum = items.reduce((sum, i) => sum + i.price, 0)
     if (recordedAmount !== null && recordedAmount !== itemsSum) {
       // 記録金額が正。明細合計とズレる場合は金額に合わせて明細を組み直す
@@ -333,6 +448,41 @@ export function normalizeReservation(
     ...(typeof rec.perfName === 'string' && rec.perfName
       ? { perfName: rec.perfName }
       : {}),
+    ...(zone ? { zone } : {}),
+    // R38: 希望・返金・担当者（旧データには無いため、値があるものだけ引き継ぐ）
+    ...(normalizeAccessNeeds(rec.accessNeeds).length > 0
+      ? { accessNeeds: normalizeAccessNeeds(rec.accessNeeds) }
+      : {}),
+    ...(rec.refunded === true ? { refunded: true } : {}),
+    refundedAt:
+      typeof rec.refundedAt === 'string' && rec.refundedAt ? rec.refundedAt : null,
+    ...(typeof rec.checkedInBy === 'string' && rec.checkedInBy.trim()
+      ? { checkedInBy: rec.checkedInBy.trim() }
+      : {}),
+    ...(typeof rec.paidBy === 'string' && rec.paidBy.trim()
+      ? { paidBy: rec.paidBy.trim() }
+      : {}),
+  }
+}
+
+/** キャンセル待ち登録の正規化（壊れた要素は落とす） */
+export function normalizeWaitlistEntry(raw: unknown): WaitlistEntry | null {
+  const rec = asRecord(raw)
+  if (!rec) return null
+  const id = asString(rec.id, '')
+  if (!id) return null
+  const partySize =
+    typeof rec.partySize === 'number' && Number.isFinite(rec.partySize)
+      ? Math.min(MAX_ONLINE_SEATS, Math.max(1, Math.floor(rec.partySize)))
+      : 1
+  return {
+    id,
+    zone:
+      typeof rec.zone === 'string' && rec.zone.trim() ? rec.zone.trim() : null,
+    partySize,
+    name: asString(rec.name, ''),
+    phone: asString(rec.phone, ''),
+    createdAt: asString(rec.createdAt, new Date().toISOString()),
   }
 }
 
@@ -356,6 +506,16 @@ export function normalizeAppData(raw: unknown): AppData | null {
     seq: typeof rec.seq === 'number' && Number.isFinite(rec.seq) ? rec.seq : reservations.length,
     bookingDeadline:
       typeof rec.bookingDeadline === 'string' && rec.bookingDeadline ? rec.bookingDeadline : null,
+    // R38: キャンセル待ち（旧データには無いため空が既定）
+    waitlist: Array.isArray(rec.waitlist)
+      ? rec.waitlist
+          .map((w) => normalizeWaitlistEntry(w))
+          .filter((w): w is WaitlistEntry => w !== null)
+      : [],
+    waitlistSeq:
+      typeof rec.waitlistSeq === 'number' && Number.isFinite(rec.waitlistSeq)
+        ? rec.waitlistSeq
+        : 0,
   }
 }
 
@@ -372,6 +532,10 @@ export function reservationForSeat(data: AppData, seatId: string): Reservation |
 
 /** 席の状態を導出する。予約があれば blocked 設定より予約が優先される。 */
 export function seatStatus(data: AppData, seatId: string): SeatStatus {
+  // 販売対象外席（data/seats.ts の NOT_FOR_SALE_IDS）は、固定席として存在
+  // しない可能性が高い席を恒常的に外したもの。予約・サーバ状態・販売設定
+  // より優先して常に「販売しない」にする（スタッフ操作でも戻せない）
+  if (NOT_FOR_SALE_IDS.has(seatId)) return 'blocked'
   // クラウドモードではサーバの占有状態が正（お客様は他人の予約明細を持たない）
   if (data.seatStates) {
     const st = data.seatStates[seatId]
@@ -396,19 +560,82 @@ export function isBookingClosed(data: AppData, now: Date = new Date()): boolean 
 
 /**
  * 電話番号の正規化: 全角数字を半角にし、ハイフン・空白・括弧などの数字以外を
- * すべて取り除いて、数字だけの文字列にする。保存値・照会値・検索値は
- * すべてこの形で比較する（申込時はこの形で保存する）。
+ * すべて取り除いて、数字だけの文字列にする。国際形式（+81〜 = 81+10桁）は
+ * 国内形式（0〜）にそろえる。保存値・照会値・検索値はすべてこの形で比較する
+ * （申込時はこの形で保存する）。サーバ側 sakura_valid_phone の正規化と一致。
  */
 export function normalizePhone(value: string): string {
   const halfWidth = value.replace(/[０-９]/g, (c) =>
     String.fromCharCode(c.charCodeAt(0) - 0xfee0),
   )
-  return halfWidth.replace(/[^0-9]/g, '')
+  const digits = halfWidth.replace(/[^0-9]/g, '')
+  return /^81\d{10}$/.test(digits) ? `0${digits.slice(2)}` : digits
 }
 
-/** 電話番号の形式チェック: 正規化して10〜11桁の数字ならOK（英字などは弾く） */
+/** 8桁以上の連番（昇順・降順）。これを含む番号は実在しない入力とみなす */
+const SEQUENTIAL_RUNS = [
+  '01234567',
+  '12345678',
+  '23456789',
+  '98765432',
+  '87654321',
+  '76543210',
+]
+
+/**
+ * 明らかな偽番号パターン: 全桁同一、0が6桁以上連続、8桁以上の連番。
+ * サーバ側 sakura_valid_phone と同じ規則（片方だけ通す番号を作らない）。
+ */
+function looksFakePhone(digits: string): boolean {
+  if (/^(\d)\1+$/.test(digits)) return true
+  if (digits.includes('000000')) return true
+  return SEQUENTIAL_RUNS.some((run) => digits.includes(run))
+}
+
+/**
+ * 番号の「形」だけのチェック（桁数とプレフィックス）。
+ * - 11桁: 携帯 070/080/090、IP電話 050
+ * - 10桁: 固定電話・フリーダイヤル等（0 + [1-9] + 8桁）。
+ *   ただし携帯/IPのプレフィックス（050/070/080/090）で始まる10桁は
+ *   「桁落ち」とみなし不可。0800 フリーダイヤル（0800 + 6桁）は例外として可。
+ */
+function phoneShapeOk(digits: string): boolean {
+  if (digits.length === 11) {
+    return /^0(?:70|80|90)\d{8}$/.test(digits) || /^050\d{8}$/.test(digits)
+  }
+  if (digits.length === 10) {
+    if (/^0(?:50|70|80|90)/.test(digits) && !digits.startsWith('0800')) return false
+    return /^0[1-9]\d{8}$/.test(digits)
+  }
+  return false
+}
+
+/**
+ * 電話番号の形式チェック（R15: 厳格化）。正規化したうえで、
+ * 形（phoneShapeOk）が合っていて、明らかな偽番号パターン
+ * （looksFakePhone）にも当たらない番号だけを通す。
+ * サーバ側（sakura_valid_phone + INSERT トリガ）でも同じ規則で弾く。
+ */
 export function isValidPhone(value: string): boolean {
-  return /^\d{10,11}$/.test(normalizePhone(value))
+  const digits = normalizePhone(value)
+  return phoneShapeOk(digits) && !looksFakePhone(digits)
+}
+
+/**
+ * 電話番号エラーの種別（R16・C-2）。規則自体は R15 から変えず、
+ * 「なぜ通らないか」を画面の文言で出し分けるために使う。
+ * - 'fake': 形は合っているのに偽番号パターン（全桁同一・0の連続・連番）で
+ *   弾かれた。入力ミスではなく「その番号自体を受け付けない」ケースなので、
+ *   別の番号を試してもらう案内を出す。
+ * - 'format': 桁数やプレフィックスなど形が合わない。打ち直せば通るケース。
+ * 通る番号は null。
+ */
+export type PhoneErrorKind = 'format' | 'fake'
+
+export function phoneErrorKind(value: string): PhoneErrorKind | null {
+  const digits = normalizePhone(value)
+  if (phoneShapeOk(digits) && !looksFakePhone(digits)) return null
+  return phoneShapeOk(digits) && looksFakePhone(digits) ? 'fake' : 'format'
 }
 
 /**
@@ -519,6 +746,8 @@ export interface NewReservationInput {
   source: ReservationSource
   /** 販売者（当日販売でスタッフが選択した場合のみ意味を持つ） */
   seller?: string
+  /** 座席の希望（R38・車椅子席/親子室）。通常はゾーン予約側で使う */
+  accessNeeds?: AccessNeed[]
 }
 
 /**
@@ -581,11 +810,133 @@ export function createReservation(
     // 販売者は当日販売（手売り含む）でのみ記録する（Web予約には付けない）
     seller:
       input.source === 'door' && input.seller?.trim() ? input.seller.trim() : undefined,
+    ...(input.accessNeeds && input.accessNeeds.length > 0
+      ? { accessNeeds: [...input.accessNeeds] }
+      : {}),
   }
   return {
     data: { ...data, seq, reservations: [...data.reservations, reservation] },
     reservation,
   }
+}
+
+/* ---------------- ゾーン予約（R12: 席は支払い時に確定） ---------------- */
+
+/** ゾーン予約かどうか（zone が記録されている予約） */
+export function isZoneBooking(reservation: Reservation): boolean {
+  return typeof reservation.zone === 'string' && reservation.zone.length > 0
+}
+
+/** 予約の人数（明細の件数）。ゾーン予約は席未確定でも人数は確定している */
+export function partySizeOf(reservation: Reservation): number {
+  return reservation.items.length
+}
+
+/** ゾーン予約で、まだ席が割り当たっていない状態か */
+export function isUnassignedZoneBooking(reservation: Reservation): boolean {
+  return isZoneBooking(reservation) && reservation.seatIds.length === 0
+}
+
+export interface NewZoneReservationInput {
+  /** ゾーンID（'A'〜'I'）。正当性は呼び出し側（zones.ts を知る層）が担保する */
+  zone: string
+  /** 人数分の券種ID（1人目から順に） */
+  typeIds: string[]
+  name: string
+  phone: string
+  note: string
+  /** 座席の希望（R38・車椅子席/親子室） */
+  accessNeeds?: AccessNeed[]
+}
+
+/**
+ * ゾーン予約を作成する（ローカルモード用。純粋関数）。
+ * 席は割り当てない: 明細の seatId は空文字、seatIds は空。
+ * 券種名と料金は createReservation と同じくスナップショットで記録する。
+ * 収容可否（ゾーン残席）の判定は zones.ts を知る呼び出し側で行う
+ * （この層はゾーン定義を持たないため）。
+ */
+export function createZoneReservation(
+  data: AppData,
+  input: NewZoneReservationInput,
+): { data: AppData; reservation: Reservation } {
+  if (!input.zone) throw new Error('ゾーンが選択されていません')
+  if (input.typeIds.length === 0) throw new Error('人数が選択されていません')
+  if (input.typeIds.length > MAX_ONLINE_SEATS) {
+    throw new Error(`一度に申し込めるのは${MAX_ONLINE_SEATS}名までです`)
+  }
+  if (isBookingClosed(data)) {
+    throw new Error('予約受付は終了しました。当日券は会場受付でお求めください')
+  }
+  const items: ReservationItem[] = []
+  for (const typeId of input.typeIds) {
+    const type = findTicketType(data.performance, typeId)
+    if (!type) throw new Error('券種が見つかりません。公演設定を確認してください')
+    if (!Number.isInteger(type.price) || type.price < 0) {
+      throw new Error('券種の料金が正しく設定されていません')
+    }
+    items.push({ seatId: '', typeId: type.id, typeName: type.name, price: type.price })
+  }
+  const name = input.name.trim()
+  if (!name) throw new Error('お名前を入力してください')
+  const amount = items.reduce((sum, i) => sum + i.price, 0)
+  const seq = data.seq + 1
+  const reservation: Reservation = {
+    id: `SK-${String(seq).padStart(4, '0')}`,
+    seatIds: [],
+    items,
+    name,
+    phone: input.phone.trim(),
+    note: input.note.trim(),
+    source: 'online',
+    amount,
+    checkedIn: false,
+    paid: false,
+    cancelled: false,
+    createdAt: new Date().toISOString(),
+    qrToken: generateQrToken(),
+    perfDate: data.performance.date,
+    perfName: data.performance.name,
+    zone: input.zone,
+    ...(input.accessNeeds && input.accessNeeds.length > 0
+      ? { accessNeeds: [...input.accessNeeds] }
+      : {}),
+  }
+  return {
+    data: { ...data, seq, reservations: [...data.reservations, reservation] },
+    reservation,
+  }
+}
+
+/**
+ * 予約に席を割り当てる（支払い時の確定。ローカルモード用。純粋関数）。
+ * 明細の順序のまま席を割り当て、seatIds にも同じ順序で入れる。
+ * 席数が人数と一致しない場合は例外（呼び出し側は支払い済みにしない）。
+ */
+export function assignSeatsToReservation(
+  data: AppData,
+  reservationId: string,
+  seatIds: string[],
+): AppData {
+  const target = data.reservations.find((r) => r.id === reservationId)
+  if (!target) throw new Error('予約が見つかりません')
+  if (seatIds.length !== target.items.length) {
+    throw new Error('席数が人数と一致しません')
+  }
+  const items = target.items.map((item, i) => ({ ...item, seatId: seatIds[i] }))
+  return updateReservation(data, reservationId, { items, seatIds: [...seatIds] })
+}
+
+/**
+ * 予約の席割当を解除する（ゾーン予約を未払いに戻すとき。ローカルモード用）。
+ * 明細の seatId を空文字に戻し、seatIds を空にする。支払い状態は触らない
+ * （呼び出し側が setPaid と組み合わせる）。
+ */
+export function clearReservationSeats(data: AppData, reservationId: string): AppData {
+  const target = data.reservations.find((r) => r.id === reservationId)
+  if (!target) return data
+  const items = target.items.map((item) => ({ ...item, seatId: '' }))
+  return updateReservation(data, reservationId, { items, seatIds: [] })
 }
 
 function updateReservation(
@@ -611,8 +962,16 @@ export function cancelReservation(data: AppData, reservationId: string): AppData
  * - NOT_FOUND: その予約番号の予約がない
  * - NOT_CANCELLED: キャンセル済みではない（取り消す対象でない）
  * - SEAT_TAKEN: 席の一部が別の有効な予約に取られているため復旧できない
+ * - ZONE_FULL: 未割当のゾーン予約で、復活させるとゾーンの定員（ホールド数）
+ *   を超えてしまうため復旧できない（R38。第3ラウンド評価 M1 のオーバーセル対策。
+ *   判定は zones.ts の zoneUncancelBlock が行い、クラウドでは RPC が同じ結果を返す）
  */
-export type UncancelResult = 'OK' | 'NOT_FOUND' | 'NOT_CANCELLED' | 'SEAT_TAKEN'
+export type UncancelResult =
+  | 'OK'
+  | 'NOT_FOUND'
+  | 'NOT_CANCELLED'
+  | 'SEAT_TAKEN'
+  | 'ZONE_FULL'
 
 /**
  * キャンセルを取り消し、予約を元の内容のまま復旧する（純粋関数）。
@@ -639,14 +998,30 @@ export function uncancelReservation(
   }
 }
 
-export function setCheckedIn(data: AppData, reservationId: string, value: boolean): AppData {
+export function setCheckedIn(
+  data: AppData,
+  reservationId: string,
+  value: boolean,
+  operator?: string,
+): AppData {
   const target = data.reservations.find((r) => r.id === reservationId)
   if (!target) return data
   // 受付日時は「使用済み」表示の根拠になるため、来場フラグと一緒に保つ（R7）
   const checkedInAt = value
     ? (target.checkedInAt ?? new Date().toISOString())
     : null
-  return updateReservation(data, reservationId, { checkedIn: value, checkedInAt })
+  // R38: 担当者（選択中の運営者名）があれば受付の処理者として記録する。
+  // 来場を取り消したら担当者も消す（誰も受付していない状態に戻すため）
+  const checkedInBy = value
+    ? operator?.trim()
+      ? operator.trim()
+      : target.checkedInBy
+    : undefined
+  return updateReservation(data, reservationId, {
+    checkedIn: value,
+    checkedInAt,
+    checkedInBy,
+  })
 }
 
 /* ---------------- QR受付（トークン検証・R7） ---------------- */
@@ -675,6 +1050,7 @@ export function checkInByToken(
   data: AppData,
   token: string,
   now: Date = new Date(),
+  operator?: string,
 ): { data: AppData; result: CheckInResult; reservation: Reservation | null } {
   const target = data.reservations.find((r) => r.qrToken && r.qrToken === token)
   if (!target) return { data, result: 'NOT_FOUND', reservation: null }
@@ -692,6 +1068,8 @@ export function checkInByToken(
   const next = updateReservation(data, target.id, {
     checkedIn: true,
     checkedInAt: now.toISOString(),
+    // R38: QR受付でも担当者を記録する（選択中の運営者名があれば）
+    ...(operator?.trim() ? { checkedInBy: operator.trim() } : {}),
   })
   return {
     data: next,
@@ -701,12 +1079,91 @@ export function checkInByToken(
 }
 
 /** 支払い済みにすると、その予約の席は「支払済（販売済）」状態になる */
-export function setPaid(data: AppData, reservationId: string, value: boolean): AppData {
-  return updateReservation(data, reservationId, { paid: value })
+export function setPaid(
+  data: AppData,
+  reservationId: string,
+  value: boolean,
+  operator?: string,
+): AppData {
+  const target = data.reservations.find((r) => r.id === reservationId)
+  if (!target) return data
+  // R38: 担当者があれば支払い確定の処理者として記録する（未払いに戻したら消す）
+  const paidBy = value
+    ? operator?.trim()
+      ? operator.trim()
+      : target.paidBy
+    : undefined
+  return updateReservation(data, reservationId, { paid: value, paidBy })
+}
+
+/**
+ * 返金済みの記録（R38・公演中止時の返金管理）。
+ * 返金済みにすると refundedAt に現在時刻を記録し、戻すと消す。
+ */
+export function setRefunded(data: AppData, reservationId: string, value: boolean): AppData {
+  const target = data.reservations.find((r) => r.id === reservationId)
+  if (!target) return data
+  return updateReservation(data, reservationId, {
+    refunded: value,
+    refundedAt: value ? (target.refundedAt ?? new Date().toISOString()) : null,
+  })
+}
+
+/**
+ * 返金チェックリストの対象（R38）: お金を預かっている（支払済み）予約すべて。
+ * キャンセル済みでも支払済みなら返金が必要なため含める。
+ * 予約番号順に並べて返す（印刷・CSV・画面で同じ並びにするため）。
+ */
+export function refundChecklist(data: AppData): Reservation[] {
+  return data.reservations
+    .filter((r) => r.paid)
+    .slice()
+    .sort((a, b) => a.id.localeCompare(b.id))
+}
+
+/* ---------------- キャンセル待ち（R38） ---------------- */
+
+export interface NewWaitlistInput {
+  /** 希望ゾーン（'A'〜'I'）。null は「どこでもよい」 */
+  zone: string | null
+  partySize: number
+  name: string
+  /** 正規化済みの電話番号（検証は呼び出し側で行う） */
+  phone: string
+}
+
+/** キャンセル待ちを登録する（ローカルモード用。純粋関数） */
+export function createWaitlistEntry(
+  data: AppData,
+  input: NewWaitlistInput,
+): { data: AppData; entry: WaitlistEntry } {
+  const name = input.name.trim()
+  if (!name) throw new Error('お名前を入力してください')
+  const partySize = Math.min(MAX_ONLINE_SEATS, Math.max(1, Math.floor(input.partySize)))
+  const seq = data.waitlistSeq + 1
+  const entry: WaitlistEntry = {
+    id: `WL-${String(seq).padStart(4, '0')}`,
+    zone: input.zone,
+    partySize,
+    name,
+    phone: input.phone,
+    createdAt: new Date().toISOString(),
+  }
+  return {
+    data: { ...data, waitlistSeq: seq, waitlist: [...data.waitlist, entry] },
+    entry,
+  }
+}
+
+/** キャンセル待ちを取り下げる（連絡済み・不要になった登録の削除） */
+export function removeWaitlistEntry(data: AppData, entryId: string): AppData {
+  return { ...data, waitlist: data.waitlist.filter((w) => w.id !== entryId) }
 }
 
 /** 販売しない席の切替。予約が入っている席は切り替えない。 */
 export function toggleBlocked(data: AppData, seatId: string): AppData {
+  // 販売対象外席は恒常的な指定のため、販売設定（blocked）の対象にしない
+  if (NOT_FOR_SALE_IDS.has(seatId)) return data
   if (reservationForSeat(data, seatId)) return data
   const next = data.blocked.includes(seatId)
     ? data.blocked.filter((id) => id !== seatId)
@@ -718,6 +1175,8 @@ export function toggleBlocked(data: AppData, seatId: string): AppData {
 export function setBlockedForSeats(data: AppData, seatIds: string[], blocked: boolean): AppData {
   const current = new Set(data.blocked)
   for (const seatId of seatIds) {
+    // 販売対象外席は恒常的な指定のため、販売設定（blocked）の対象にしない
+    if (NOT_FOR_SALE_IDS.has(seatId)) continue
     if (reservationForSeat(data, seatId)) continue
     if (blocked) current.add(seatId)
     else current.delete(seatId)
@@ -750,9 +1209,41 @@ export interface SellerTotals {
   amount: number
 }
 
+export interface OperatorTotals {
+  /** 担当者名（受付・支払い確定の処理者。R38） */
+  operator: string
+  /** 受付（来場チェックイン）を処理した予約件数 */
+  checkedInCount: number
+  /** 支払い確定を処理した予約件数 */
+  receivedCount: number
+  /** 支払い確定を処理した金額の合計（現金の受け取り照合用） */
+  receivedAmount: number
+}
+
 export interface Totals {
   /** 有効な予約の件数 */
   reservationCount: number
+  /** 有効な予約の合計人数（席数） */
+  totalPeople: number
+  /** 支払済みの予約件数 */
+  paidReservationCount: number
+  /** 未払いの予約件数 */
+  unpaidReservationCount: number
+  /** 来場済み（チェックイン済み）の予約件数 */
+  checkedInCount: number
+  /** 来場済みの人数 */
+  checkedInPeople: number
+  /** 未受付の予約件数（当日販売は含まない・R37） */
+  notCheckedInCount: number
+  /** 未受付の人数（当日販売は含まない・R37） */
+  notCheckedInPeople: number
+  /**
+   * 当日販売の件数（R37）。当日販売は購入時点で支払い・入場まで済んで
+   * いる前提のため、来場済み・未受付のどちらにも混ぜず分離して数える
+   */
+  doorSaleCount: number
+  /** 当日販売の人数（R37） */
+  doorSalePeople: number
   /** 予約済み（未払い）の席数 */
   reservedSeatCount: number
   /** 支払済みの席数 */
@@ -769,6 +1260,14 @@ export interface Totals {
   byType: TicketTypeTotals[]
   /** 販売者ごとの内訳（販売者が記録された有効な予約のみ・登場順） */
   bySeller: SellerTotals[]
+  /** 担当者ごとの内訳（R38）: 受付・支払い確定の処理者が記録された有効な予約のみ */
+  byOperator: OperatorTotals[]
+  /** 返金がまだ済んでいない支払済み予約の件数（R38。有効な予約のみ） */
+  refundDueCount: number
+  /** 返金がまだ済んでいない支払済み予約の金額合計（R38） */
+  refundDueAmount: number
+  /** 返金済みとして記録された有効な予約の件数（R38） */
+  refundedCount: number
 }
 
 export function totals(data: AppData, allSeatIds: string[]): Totals {
@@ -789,22 +1288,83 @@ export function totals(data: AppData, allSeatIds: string[]): Totals {
   // 現在の設定にある券種は、実績がなくても行を用意する
   for (const type of data.performance.ticketTypes) typeRow(type.name)
   const bySellerMap = new Map<string, SellerTotals>()
+  const byOperatorMap = new Map<string, OperatorTotals>()
+  const operatorRow = (name: string): OperatorTotals => {
+    let row = byOperatorMap.get(name)
+    if (!row) {
+      row = { operator: name, checkedInCount: 0, receivedCount: 0, receivedAmount: 0 }
+      byOperatorMap.set(name, row)
+    }
+    return row
+  }
+  let refundDueCount = 0
+  let refundDueAmount = 0
+  let refundedCount = 0
+  let totalPeople = 0
+  let paidReservationCount = 0
+  let unpaidReservationCount = 0
+  let checkedInCount = 0
+  let checkedInPeople = 0
+  let notCheckedInCount = 0
+  let notCheckedInPeople = 0
+  let doorSaleCount = 0
+  let doorSalePeople = 0
   for (const res of active) {
+    // 席数は明細の件数（＝人数）で数える。ゾーン予約は支払いまで席が
+    // 未確定（seatIds が空）でも、人数分の予約として数えるため（R12）。
+    // 従来型の予約では明細数と席数は常に一致する。
+    const party = res.items.length
+    totalPeople += party
+    if (res.paid) paidReservationCount++
+    else unpaidReservationCount++
+    // 来場（チェックイン）進捗（R33・スタッフ側改善 #1）。キャンセル済みは
+    // active の時点で除かれているため、受付一覧の既定表示とも一致する。
+    // R37: 当日販売（source='door'）は購入時点で支払い・入場まで済んでいる
+    // 前提なので「未受付」に数えない（第2ラウンド評価: 終演間際に未受付が
+    // 実態とずれて見える）。来場済みにも混ぜず、当日販売として分離する
+    if (res.checkedIn) {
+      checkedInCount++
+      checkedInPeople += party
+    } else if (res.source === 'door') {
+      doorSaleCount++
+      doorSalePeople += party
+    } else {
+      notCheckedInCount++
+      notCheckedInPeople += party
+    }
     if (res.seller) {
       let row = bySellerMap.get(res.seller)
       if (!row) {
         row = { seller: res.seller, seatCount: 0, amount: 0 }
         bySellerMap.set(res.seller, row)
       }
-      row.seatCount += res.seatIds.length
+      row.seatCount += party
       row.amount += res.amount
+    }
+    // R38: 担当者別内訳（受付・受取）。現在の状態（来場済み/支払済み）と
+    // 記録された処理者が一致するものだけを数える（取り消された操作は残さない）
+    if (res.checkedIn && res.checkedInBy) {
+      operatorRow(res.checkedInBy).checkedInCount++
+    }
+    if (res.paid && res.paidBy) {
+      const row = operatorRow(res.paidBy)
+      row.receivedCount++
+      row.receivedAmount += res.amount
+    }
+    // R38: 返金の進捗（支払済みで未返金＝まだお金を預かっている分）
+    if (res.paid) {
+      if (res.refunded) refundedCount++
+      else {
+        refundDueCount++
+        refundDueAmount += res.amount
+      }
     }
     // 集計は「記録された金額・券種スナップショット」で行う（後の設定変更に影響されない）
     if (res.paid) {
-      paidSeatCount += res.seatIds.length
+      paidSeatCount += party
       salesTotal += res.amount
     } else {
-      reservedSeatCount += res.seatIds.length
+      reservedSeatCount += party
       unpaidTotal += res.amount
     }
     for (const item of res.items) {
@@ -824,8 +1384,31 @@ export function totals(data: AppData, allSeatIds: string[]): Totals {
     if (status === 'available') availableSeatCount++
     else if (status === 'blocked') blockedSeatCount++
   }
+  // R25（ラウンド10・S-3）: 未割当のゾーン予約（カウントホールド）も差し引く。
+  // 以前は席の占有（seat_state 相当）だけで数えていたため、ヒーローの空席数
+  // （R24 でホールド込みに統一済み）と「残席」が食い違って見えた。
+  // ホールド数の数え方は zones.zoneHoldCount と同一にする
+  // （zoneHolds があればその合計、無ければ有効な未割当ゾーン予約から導出）
+  let holdSeats = 0
+  if (data.zoneHolds) {
+    for (const n of Object.values(data.zoneHolds)) holdSeats += n
+  } else {
+    for (const res of active) {
+      if (isZoneBooking(res) && res.seatIds.length === 0) holdSeats += res.items.length
+    }
+  }
+  availableSeatCount = Math.max(0, availableSeatCount - holdSeats)
   return {
     reservationCount: active.length,
+    totalPeople,
+    paidReservationCount,
+    unpaidReservationCount,
+    checkedInCount,
+    checkedInPeople,
+    notCheckedInCount,
+    notCheckedInPeople,
+    doorSaleCount,
+    doorSalePeople,
     reservedSeatCount,
     paidSeatCount,
     salesTotal,
@@ -834,6 +1417,10 @@ export function totals(data: AppData, allSeatIds: string[]): Totals {
     blockedSeatCount,
     byType: [...byTypeMap.values()],
     bySeller: [...bySellerMap.values()],
+    byOperator: [...byOperatorMap.values()],
+    refundDueCount,
+    refundDueAmount,
+    refundedCount,
   }
 }
 
