@@ -1,0 +1,62 @@
+@import "./theater.css";
+
+.audience {
+  --paper: var(--ivory);
+  --surface: var(--theater-paper);
+  --ink: var(--theater-ink);
+  --soft: #66515c;
+  --forest: var(--burgundy);
+  --green: var(--pink-pale);
+  --line: var(--theater-line);
+  --field-line: #987a7d;
+  --accent: #a92038;
+  --sans: var(--font-body);
+}
+
+.audience .site-footer {
+  border: 0;
+}
+
+.audience .app-shell > main {
+  min-height: 55vh;
+}
+
+.audience :is(.screen, .booking) {
+  width: 100%;
+  padding-inline: clamp(4px, 2.25vw, 28px);
+}
+
+.audience :is(.screen, .booking-heading) h1 {
+  color: var(--burgundy);
+  font-family: var(--font-display);
+}
+
+.audience .button {
+  border-radius: 999px;
+}
+
+.audience .button:hover:not(:disabled) {
+  background-color: #f0d9de;
+}
+
+.audience .button.primary:not(:disabled) {
+  background: var(--theater-button);
+  border: 1.5px solid #f5c4518c;
+  box-shadow: var(--theater-button-shadow);
+}
+
+.audience .button.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.audience .button.text:hover:not(:disabled) {
+  background: transparent;
+}
+
+.audience :is(.booking-summary, .order-receipt) {
+  padding: clamp(16px, 2.5vw, 28px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pink);
+}

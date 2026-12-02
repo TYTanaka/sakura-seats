@@ -3,34 +3,56 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#faf9f4" />
+    <meta name="theme-color" content="#b3273d" />
     <title>ジャックと豆の木！？ | 劇団ツインリーブス</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;500;700;800&amp;display=swap"
+      rel="stylesheet"
+    />
     <link rel="stylesheet" href="/assets/site.css" />
+    <link rel="stylesheet" href="/src/audience.css" />
+    <script type="module" src="/src/text-size.js"></script>
     <script type="module" src="/src/tickets.ts"></script>
   </head>
-  <body>
-    <a class="skip" href="#main">本文へ移動</a>
-    <header class="site-header">
-      <div class="wrap header-row">
-        <a href="/" class="brand">
-          <svg aria-hidden="true" viewBox="0 0 40 40" width="40" height="40">
-            <rect width="40" height="40" rx="13" fill="currentColor" />
-            <path d="M20 30c-1-8-3-12-9-16m9 16c1-9 4-12 9-15M20 25c0-9 0-12 2-16" fill="none" stroke="#fbf5da" stroke-width="1.8" stroke-linecap="round" />
-            <path d="M19 21c-5 1-8-1-9-8 6 1 10 3 9 8Zm2-2c-1-5 0-8 4-11 2 6 0 10-4 11Zm2 4c1-4 4-8 9-8-1 6-3 8-9 8Z" fill="#fbf5da" />
-          </svg>
-          <span>劇団ツインリーブス</span>
-        </a>
-        <nav aria-label="メインメニュー">
-          <a class="nav-link public-info" href="/#information">公演情報</a>
-          <a class="nav-link" href="/history">購入履歴</a>
-        </nav>
+  <body class="theater audience">
+    <div class="app-shell" data-textsize="standard">
+      <a class="skip" href="#main">本文へ移動</a>
+      <header class="site-header is-compact">
+        <div class="compact-content">
+          <p class="compact-title">
+            <a class="compact-home" href="/">
+              ジャックと豆の木！？
+              <span class="compact-when">5月4日（火） 15:00開演</span>
+            </a>
+          </p>
+          <nav class="header-actions" aria-label="メインメニュー">
+            <a class="staff-link" href="/history">購入履歴</a>
+            <a class="staff-link" href="/staff">スタッフ用</a>
+          </nav>
+        </div>
+      </header>
+      <div class="textsize-bar" hidden>
+        <span class="textsize-label" id="textsize-label">文字サイズ</span>
+        <div class="textsize-seg" role="group" aria-labelledby="textsize-label">
+          <button type="button" data-textsize-option="standard" aria-pressed="true">
+            <span class="textsize-glyph is-sm" aria-hidden="true">あ</span>
+            標準
+          </button>
+          <button type="button" data-textsize-option="large" aria-pressed="false">
+            <span class="textsize-glyph is-lg" aria-hidden="true">あ</span>
+            大きく
+          </button>
+        </div>
       </div>
-    </header>
-    <main id="main" tabindex="-1"><noscript><p class="screen">チケットの操作には JavaScript を有効にしてください。</p></noscript></main>
-    <footer class="site-footer">
-      <div class="wrap footer-row">
-        <span>劇団ツインリーブス</span><a href="/staff">スタッフ用</a>
-      </div>
-    </footer>
+      <main id="main" tabindex="-1">
+        <noscript><p class="screen">チケットの操作には JavaScript を有効にしてください。</p></noscript>
+      </main>
+      <footer class="site-footer">
+        <p>劇団ツインリーブス 第22回公演『ジャックと豆の木！？』</p>
+      </footer>
+    </div>
   </body>
 </html>
