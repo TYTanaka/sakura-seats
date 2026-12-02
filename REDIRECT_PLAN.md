@@ -1,9 +1,22 @@
 # GitHub Pages → Cloudflare 誘導計画（カットオーバー手順）
 
-Cloudflare Pages 側の動作確認が取れた後に実施する、旧 URL からの誘導手順。
-**まだ実施しない**（このファイルは計画のみ）。
+旧 URL `https://tytanaka.github.io/sakura-seats/` の移転案内は
+`github-pages/index.html` に保存する。以下は公開元の切り替え手順と、初回移行時の記録。
 
-## 前提
+## GitHub Actions への公開元切り替え
+
+1. `.github/workflows/deploy-redirect.yml` が `main` に入ったことを確認する。
+2. GitHub の Settings → Pages で Source を GitHub Actions に変更する。
+3. Actions の **Deploy GitHub Pages redirect** を `main` から手動実行する。
+4. デプロイ成功と、旧 URL が `https://sakura-seats.pages.dev/` に誘導することを確認してから `gh-pages` を削除する。
+   切り替えに失敗した場合は、削除前に公開元を `gh-pages` のルートに戻す。
+
+移転案内を更新するときも、マージ後に同じワークフローを実行する。
+既存の **Deploy to GitHub Pages** は、アプリ全体を GitHub Pages に戻すときに使う。
+
+## 初回移行時の手順
+
+### 前提
 
 - Cloudflare Pages で本番相当の動作確認が済んでいること:
   お客様画面の表示・予約フロー、スタッフ画面（パスコード / Google ログイン）、
@@ -13,7 +26,7 @@ Cloudflare Pages 側の動作確認が取れた後に実施する、旧 URL か�
 - 共有済みリンク（LINE・ポスター等）は旧 URL `https://tytanaka.github.io/sakura-seats/`
   を指しているため、旧 URL は即時削除せず誘導ページとして残す。
 
-## 手順
+### 手順
 
 1. GitHub Pages のデプロイを止める:
    - `.github/workflows/deploy.yml` の自動デプロイを無効化するか、
@@ -47,7 +60,7 @@ Cloudflare Pages 側の動作確認が取れた後に実施する、旧 URL か�
 4. 共有文面・ポスター等のリンクを順次 Cloudflare の URL に差し替える
    （コード側の共有 URL は実行時導出なので、アプリ側の変更は不要）。
 
-## 切り戻し
+### 切り戻し
 
 問題が出たら、GitHub Pages の公開を元のビルドに戻す
 （`deploy.yml` を再度有効化して main を push すれば従来どおり配信される）。
