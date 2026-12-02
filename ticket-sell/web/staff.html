@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#faf9f4" />
+    <title>スタッフ用 | ジャックと豆の木！？</title>
+    <link rel="stylesheet" href="/assets/site.css" />
+    <script type="module" src="/assets/staff.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">本文へ移動</a>
+    <header class="site-header">
+      <div class="wrap header-row">
+        <a class="brand" href="/staff">劇団ツインリーブス</a>
+        <a class="nav-link" href="/">公演サイト</a>
+      </div>
+    </header>
+    <main class="screen" id="main">
+      <h1>スタッフ用</h1>
+      <nav class="staff-nav" aria-label="スタッフメニュー">
+        <a class="button" href="#entry">入場受付</a>
+        <a class="button" href="#orders">注文検索</a>
+        <a class="button" href="#sales">販売・座席公開</a>
+        <a class="button" href="#seats">座席管理</a>
+        <a class="button" href="#mail" hidden data-demo>テストメール</a>
+      </nav>
+      <p id="staff-error" hidden role="alert"></p>
+      <section class="panel" id="staff-content" aria-live="off"></section>
+    </main>
+  </body>
+</html>

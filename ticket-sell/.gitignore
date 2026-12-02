@@ -1,0 +1,7 @@
+/target/
+/.env
+/qa/
+/web/dist/
+/web/node_modules/
+/output/playwright/
+__pycache__/
