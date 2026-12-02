@@ -1,4 +1,4 @@
-import { ALL_SEATS, SEAT_BY_ID, type Floor } from '../data/seats'
+import { ALL_SEATS, NOT_FOR_SALE_IDS, SEAT_BY_ID, type Floor } from '../data/seats'
 import { generateQrToken, isQrToken } from './qrToken'
 
 /**
@@ -532,6 +532,10 @@ export function reservationForSeat(data: AppData, seatId: string): Reservation |
 
 /** 席の状態を導出する。予約があれば blocked 設定より予約が優先される。 */
 export function seatStatus(data: AppData, seatId: string): SeatStatus {
+  // 販売対象外席（data/seats.ts の NOT_FOR_SALE_IDS）は、固定席として存在
+  // しない可能性が高い席を恒常的に外したもの。予約・サーバ状態・販売設定
+  // より優先して常に「販売しない」にする（スタッフ操作でも戻せない）
+  if (NOT_FOR_SALE_IDS.has(seatId)) return 'blocked'
   // クラウドモードではサーバの占有状態が正（お客様は他人の予約明細を持たない）
   if (data.seatStates) {
     const st = data.seatStates[seatId]
@@ -1158,6 +1162,8 @@ export function removeWaitlistEntry(data: AppData, entryId: string): AppData {
 
 /** 販売しない席の切替。予約が入っている席は切り替えない。 */
 export function toggleBlocked(data: AppData, seatId: string): AppData {
+  // 販売対象外席は恒常的な指定のため、販売設定（blocked）の対象にしない
+  if (NOT_FOR_SALE_IDS.has(seatId)) return data
   if (reservationForSeat(data, seatId)) return data
   const next = data.blocked.includes(seatId)
     ? data.blocked.filter((id) => id !== seatId)
@@ -1169,6 +1175,8 @@ export function toggleBlocked(data: AppData, seatId: string): AppData {
 export function setBlockedForSeats(data: AppData, seatIds: string[], blocked: boolean): AppData {
   const current = new Set(data.blocked)
   for (const seatId of seatIds) {
+    // 販売対象外席は恒常的な指定のため、販売設定（blocked）の対象にしない
+    if (NOT_FOR_SALE_IDS.has(seatId)) continue
     if (reservationForSeat(data, seatId)) continue
     if (blocked) current.add(seatId)
     else current.delete(seatId)

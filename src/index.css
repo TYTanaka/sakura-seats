@@ -4535,6 +4535,23 @@ button.sseat-cell:active {
   );
   color: rgba(232, 222, 252, 0.6);
 }
+/* 販売対象外（恒常）: バツ印の格子ハッチ。公演ごとの「販売しない」（斜線）
+   と見分けられるよう、45度と-45度を重ねた格子＋濃い地にする。
+   is-blocked と同時に付くため、後に置いて背景を上書きする */
+.sseat-cell.is-notforsale {
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(232, 222, 252, 0.34) 0 2px,
+      transparent 2px 5px
+    ),
+    repeating-linear-gradient(
+      45deg,
+      rgba(232, 222, 252, 0.34) 0 2px,
+      rgba(10, 6, 24, 0.88) 2px 5px
+    );
+  color: rgba(232, 222, 252, 0.55);
+}
 /* 選択中: 金色に光らせる（R17 の割当席ハイライトと同じ金・同じ鼓動） */
 .sseat-cell.is-selected {
   background: #ffc21f;
@@ -4588,6 +4605,15 @@ button.sseat-cell:active {
     #cfc4de 0 3px,
     #8d84a3 3px 6px
   );
+}
+.sseat-swatch.is-notforsale {
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(60, 50, 90, 0.55) 0 2px,
+      transparent 2px 5px
+    ),
+    repeating-linear-gradient(45deg, #cfc4de 0 2px, #6d6484 2px 5px);
 }
 
 /* ================= 文字サイズ設定（R27・R36でスタッフ側にも適用） =================
