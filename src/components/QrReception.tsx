@@ -1,10 +1,36 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Reservation } from '../lib/logic'
 import type { BarcodeDetectorLike } from '../lib/qr'
 import { parseQrPayload } from '../lib/qrToken'
 import { useStore, type CheckInOutcome } from '../lib/store'
 import { useToast } from '../lib/toast'
+import { allZoneAvailability, reservationSeatDisplay } from '../lib/zones'
 import ReservationCard, { formatCheckedInAt } from './ReservationCard'
+import ZoneSeatMap from './ZoneSeatMap'
+
+/**
+ * R17: 受付結果に添える座席表。「お席はここです」と指せるよう、
+ * 割り当てられた席だけを公式図形の座席表の上で光らせる（表示専用）。
+ * 席が無い結果（失敗・未割当）では何も出さない。
+ */
+function AssignedSeatMap({ reservation }: { reservation: Reservation | null }) {
+  const { data } = useStore()
+  const availability = useMemo(() => allZoneAvailability(data), [data])
+  if (!reservation || reservation.seatIds.length === 0) return null
+  return (
+    <div className="qr-outcome-map" data-qr-seat-map>
+      <p className="qr-outcome-map-label">お席の場所（光っている席です）</p>
+      <ZoneSeatMap
+        data={data}
+        availability={availability}
+        onPick={() => {}}
+        disabled
+        mini
+        highlightSeats={reservation.seatIds}
+      />
+    </div>
+  )
+}
 
 /**
  * カメラの状態。行き止まりを作らないため、使えない理由ごとに分ける（R7）。
@@ -28,7 +54,7 @@ type ScanOutcome =
   | { kind: 'server-pending' }
   | { kind: 'legacy'; code: string }
   | { kind: 'invalid' }
-  | { kind: 'error' }
+  | { kind: 'error'; message?: string }
 
 
 
@@ -46,8 +72,15 @@ type ScanOutcome =
  * - 手入力フォームは常時表示する
  */
 export default function QrReception({ onClose }: { onClose: () => void }) {
-  const { data, cancel, setCheckedIn, setPaid, completeReception, checkInByToken } =
-    useStore()
+  const {
+    data,
+    cancel,
+    setCheckedIn,
+    setPaid,
+    completeReception,
+    checkInByToken,
+    assignSeats,
+  } = useStore()
   const { showToast } = useToast()
   const [status, setStatus] = useState<CamStatus>('requesting')
   const [camMessage, setCamMessage] = useState('')
@@ -158,8 +191,14 @@ export default function QrReception({ onClose }: { onClose: () => void }) {
             setOutcome({ kind: 'not-found' })
             break
         }
-      } catch {
-        setOutcome({ kind: 'error' })
+      } catch (e) {
+        // R17: 席を自動で割り当てられなかった場合は、理由をそのまま見せる
+        // （汎用の「照合に失敗しました」ではスタッフが次に何をすべきか分からない）
+        const message =
+          e instanceof Error && e.message.includes('割り当て')
+            ? e.message
+            : undefined
+        setOutcome({ kind: 'error', message })
       } finally {
         setVerifying(false)
       }
@@ -328,17 +367,65 @@ export default function QrReception({ onClose }: { onClose: () => void }) {
     : null
 
   const runAction = (fn: () => Promise<void>) => {
-    void fn().catch(() =>
-      showToast('操作に失敗しました。接続を確認してもう一度お試しください'),
+    void fn().catch((e: unknown) =>
+      showToast(
+        e instanceof Error && e.message
+          ? e.message
+          : '操作に失敗しました。接続を確認してもう一度お試しください',
+      ),
     )
+  }
+
+  /**
+   * 支払いトグル（R21・ラウンド8 S-2、受付一覧と同じ）: 来場済みの
+   * ゾーン予約を未払いに戻しても席は保持されるため、その旨を知らせる。
+   */
+  const handleTogglePaid = (target: Reservation) => {
+    void (async () => {
+      try {
+        await setPaid(target.id, !target.paid)
+        if (target.paid && target.checkedIn && target.zone && target.seatIds.length > 0) {
+          showToast('来場済みのため、席はそのまま保持しました', 'info')
+        }
+      } catch (e) {
+        showToast(
+          e instanceof Error && e.message
+            ? e.message
+            : '操作に失敗しました。接続を確認してもう一度お試しください',
+        )
+      }
+    })()
+  }
+
+  /**
+   * 席の手動指定（R25・ラウンド10 S-1、受付一覧と同じ）:
+   * 失敗は理由をトーストで出し、カード側のパネルを開いたままにするため
+   * 例外をそのまま投げ直す。
+   */
+  const handleAssignSeats = async (target: Reservation, seatIds: string[]) => {
+    try {
+      await assignSeats(target.id, seatIds)
+      showToast(`${target.id} の席を指定しました`, 'info')
+    } catch (e) {
+      showToast(
+        e instanceof Error && e.message
+          ? e.message
+          : '席の指定に失敗しました。接続を確認してもう一度お試しください',
+      )
+      throw e
+    }
   }
 
   /** 受付完了の成功トースト（R6・O-2、受付一覧と同じ文面に揃える） */
   const handleComplete = (target: Reservation) => {
     void completeReception(target.id)
       .then(() => showToast(`${target.id} を受付完了にしました`, 'info'))
-      .catch(() =>
-        showToast('操作に失敗しました。接続を確認してもう一度お試しください'),
+      .catch((e: unknown) =>
+        showToast(
+          e instanceof Error && e.message
+            ? e.message
+            : '操作に失敗しました。接続を確認してもう一度お試しください',
+        ),
       )
   }
 
@@ -354,7 +441,7 @@ export default function QrReception({ onClose }: { onClose: () => void }) {
   return (
     <div className="qr-reception" data-qr-reception data-qr-decoder={decoder}>
       <div className="btn-row qr-reception-head">
-        <h4 className="qr-reception-title">QRで受付</h4>
+        <h3 className="qr-reception-title sub-h">QRで受付</h3>
         <button type="button" className="btn btn-ghost btn-small" onClick={onClose}>
           ← 受付一覧に戻る
         </button>
@@ -414,7 +501,16 @@ export default function QrReception({ onClose }: { onClose: () => void }) {
           data-qr-outcome={outcome.kind}
         >
           {outcome.kind === 'checked-in' && (
-            <p className="qr-outcome-title">✓ 受付が完了しました</p>
+            <>
+              <p className="qr-outcome-title">✓ 受付が完了しました</p>
+              {outcome.outcome.reservation &&
+                outcome.outcome.reservation.seatIds.length > 0 && (
+                  <p className="qr-outcome-seats" data-qr-assigned-seats>
+                    お席：{reservationSeatDisplay(outcome.outcome.reservation).text}
+                  </p>
+                )}
+              <AssignedSeatMap reservation={outcome.outcome.reservation} />
+            </>
           )}
           {outcome.kind === 'already' && (
             <>
@@ -424,6 +520,13 @@ export default function QrReception({ onClose }: { onClose: () => void }) {
                   ? `${formatCheckedInAt(outcome.outcome.checkedInAt)} に受付済みです。二重受付はされません。`
                   : 'すでに受付済みです。二重受付はされません。'}
               </p>
+              {outcome.outcome.reservation &&
+                outcome.outcome.reservation.seatIds.length > 0 && (
+                  <p className="qr-outcome-seats" data-qr-assigned-seats>
+                    お席：{reservationSeatDisplay(outcome.outcome.reservation).text}
+                  </p>
+                )}
+              <AssignedSeatMap reservation={outcome.outcome.reservation} />
             </>
           )}
           {outcome.kind === 'cancelled' && (
@@ -462,7 +565,7 @@ export default function QrReception({ onClose }: { onClose: () => void }) {
             <>
               <p className="qr-outcome-title">QR受付はサーバ更新の準備中です</p>
               <p className="small">
-                サーバ更新（migration_sakura_r7）が適用されるまで QR
+                サーバ更新の準備が終わるまで QR
                 受付は使えません。当面は下の欄に予約番号を入力して受付してください。
               </p>
             </>
@@ -477,9 +580,12 @@ export default function QrReception({ onClose }: { onClose: () => void }) {
           )}
           {outcome.kind === 'error' && (
             <>
-              <p className="qr-outcome-title">照合に失敗しました</p>
+              <p className="qr-outcome-title">
+                {outcome.message ? '席を用意できませんでした' : '照合に失敗しました'}
+              </p>
               <p className="small">
-                接続を確認してもう一度お試しいただくか、下の欄に予約番号を入力してください。
+                {outcome.message ??
+                  '接続を確認してもう一度お試しいただくか、下の欄に予約番号を入力してください。'}
               </p>
             </>
           )}
@@ -534,11 +640,19 @@ export default function QrReception({ onClose }: { onClose: () => void }) {
               res={res}
               onComplete={handleComplete}
               onToggleCheckIn={(r) => runAction(() => setCheckedIn(r.id, !r.checkedIn))}
-              onTogglePaid={(r) => runAction(() => setPaid(r.id, !r.paid))}
+              onTogglePaid={handleTogglePaid}
               onCancel={(r) => runAction(() => cancel(r.id))}
+              onAssignSeats={handleAssignSeats}
             />
           </div>
-          <button type="button" className="btn btn-primary btn-block" onClick={scanNext}>
+          {/* R36（中8）: カード側の受付が未完了の間は「次のQR」を主ボタンに
+              しない。先に押すと未完了のまま次へ進む事故の形になるため、
+              完了（支払済＋来場済）までは ghost に落とし、完了後に主へ戻す */}
+          <button
+            type="button"
+            className={`btn btn-block ${res.paid && res.checkedIn ? 'btn-primary' : 'btn-ghost'}`}
+            onClick={scanNext}
+          >
             次のQRを読み取る
           </button>
         </div>

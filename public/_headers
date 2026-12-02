@@ -4,6 +4,7 @@
 # - style-src に 'unsafe-inline' と Google Fonts: React の style 属性と
 #   fonts.googleapis.com のスタイルシート読み込みに必要。
 # - font-src: fonts.gstatic.com（実フォント）と data:（埋め込みフォント用）。
+#   本文フォント M PLUS Rounded 1c は R27 で一度廃止したが、R29 で復帰した。
 # - img-src data:/blob:: QRコード画像（data URL）と端末内画像のため。
 # - media-src blob:: カメラプレビュー（getUserMedia の srcObject）用に許可。
 # - connect-src: Supabase の REST/RPC（https）と Realtime（wss）のみ。
@@ -16,3 +17,10 @@
   X-Frame-Options: SAMEORIGIN
   Permissions-Policy: camera=(self), microphone=(), geolocation=()
   Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'
+
+# ハッシュ付きアセットの長期キャッシュ（R30・ラウンド12 R12-1）:
+# ファイル名にコンテンツハッシュが入っているため、内容が変われば URL も変わる。
+# 再訪時は再検証なしで即表示できる。当日・連日使う端末で効く。
+# index.html や _redirects 等の非ハッシュファイルには付けない（従来どおり毎回再検証）。
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

@@ -9,6 +9,9 @@ import {
 import {
   createReservation,
   emptyData,
+  findTicketType,
+  isUnassignedZoneBooking,
+  isZoneBooking,
   normalizePhone,
   setBlockedForSeats as applyBlockedForSeats,
   toggleBlocked as applyToggleBlocked,
@@ -16,9 +19,24 @@ import {
   type NewReservationInput,
   type Reservation,
 } from './logic'
+import {
+  manualAssignmentError,
+  planAssignmentFor,
+  planListCheckIn,
+  planReservationAssignment,
+  type ZoneId,
+} from './zones'
 import { createCloudApi, type CloudApi } from './cloud'
+import { getCurrentOperator } from './operator'
+import { isQrToken } from './qrToken'
 import { currentSiteUrl } from './share'
-import { StoreContext, type CheckInOutcome, type Store } from './store'
+import {
+  StoreContext,
+  type CheckInOutcome,
+  type Store,
+  type WaitlistInput,
+  type ZoneBookingInput,
+} from './store'
 
 /**
  * クラウドモードのストア（Supabase RPC）。
@@ -71,6 +89,8 @@ export function CloudStoreProvider({ children }: { children: ReactNode }) {
       blocked: pub.blockedSeats,
       bookingDeadline: pub.bookingDeadline,
       seatStates: pub.seatStates,
+      // R12: ゾーン別の未割当ホールド集計（残席計算に使う）
+      zoneHolds: pub.zoneHolds,
     }))
   }, [])
 
@@ -86,6 +106,8 @@ export function CloudStoreProvider({ children }: { children: ReactNode }) {
       blocked: staff.blockedSeats,
       bookingDeadline: staff.bookingDeadline,
       reservations: staff.reservations,
+      // R38: キャンセル待ち一覧（スタッフ側表示用）
+      waitlist: staff.waitlist,
     }))
   }, [])
 
@@ -218,6 +240,174 @@ export function CloudStoreProvider({ children }: { children: ReactNode }) {
       // ローカル生成値を持たせず、QR を出さない（番号表示に落とす）
       return { ...reservation, id: code, amount, qrToken: token }
     }
+    /** ゾーン予約の RPC 結果から表示用 Reservation を組み立てる（席は未確定） */
+    const buildZoneReservation = (
+      input: ZoneBookingInput,
+      code: string,
+      amount: number,
+      token?: string,
+    ): Reservation => {
+      const perf = dataRef.current.performance
+      return {
+        id: code,
+        seatIds: [],
+        items: input.typeIds.map((typeId) => {
+          const type = findTicketType(perf, typeId)
+          return {
+            seatId: '',
+            typeId,
+            typeName: type?.name ?? '',
+            price: type?.price ?? 0,
+          }
+        }),
+        name: input.name.trim(),
+        phone: input.phone.trim(),
+        note: input.note.trim(),
+        source: 'online',
+        amount,
+        checkedIn: false,
+        paid: false,
+        cancelled: false,
+        createdAt: new Date().toISOString(),
+        qrToken: token,
+        perfDate: perf.date,
+        perfName: perf.name,
+        zone: input.zone,
+        // R38: 希望（車椅子席・親子室）。申込直後の表示にも出す
+        ...(input.accessNeeds && input.accessNeeds.length > 0
+          ? { accessNeeds: [...input.accessNeeds] }
+          : {}),
+      }
+    }
+
+    /**
+     * R17: QR受付で「席が必要」と返ったときの2段階目の処理。
+     * 最新の占有状態を取り直し、支払い時と同じ詰め方（assignZoneSeats）で
+     * ゾーン内に席を選んで、席付きでもう一度 staff_check_in を呼ぶ。
+     * 席が他の受付と重なったら（SEAT_TAKEN）取り直して最大2回まで再試行する。
+     * どうしても席を用意できない場合は、受付せずに理由を例外で伝える。
+     */
+    const checkInAssigningSeats = async (
+      token: string,
+      summary: Reservation | null,
+    ): Promise<Awaited<ReturnType<CloudApi['staffCheckIn']>>> => {
+      const zone = summary?.zone
+      const partySize = summary?.items.length ?? 0
+      if (!zone || partySize === 0) {
+        throw new Error(
+          '席を自動で割り当てできませんでした。受付一覧から席を確認して、手動で受付してください',
+        )
+      }
+      for (let attempt = 0; attempt <= 2; attempt++) {
+        await refreshAll()
+        // R38: 希望がある予約は専用席を先に割り当てる
+        const seatIds = planAssignmentFor(
+          dataRef.current,
+          zone as ZoneId,
+          partySize,
+          summary?.accessNeeds,
+        )
+        if (!seatIds) {
+          throw new Error(
+            '席を自動で割り当てできませんでした（このゾーンに空席が足りません）。受付一覧から席を確認して、手動で受付してください',
+          )
+        }
+        const outcome = await api().staffCheckIn(
+          staffPasscode(),
+          token,
+          seatIds,
+          getCurrentOperator(),
+        )
+        if (outcome.result === 'SEAT_TAKEN') {
+          if (attempt < 2) continue
+          throw new Error(
+            '席が他の受付と重なってしまいました。もう一度QRコードを読み取ってください',
+          )
+        }
+        if (outcome.result === 'SEAT_INVALID' || outcome.result === 'NEEDS_SEATS') {
+          throw new Error(
+            '席を自動で割り当てできませんでした。受付一覧から席を確認して、手動で受付してください',
+          )
+        }
+        return outcome
+      }
+      // ループは必ず return / throw するが、型のために到達不能な例外を置く
+      throw new Error(
+        '席を自動で割り当てできませんでした。受付一覧から席を確認して、手動で受付してください',
+      )
+    }
+
+    /**
+     * R34（ラウンド13・R13-1）: 受付一覧の「来場チェックイン」から未割当の
+     * ゾーン予約を受け付ける。QR 受付と揃え、席が決まるまで受付しない。
+     * トークンのある予約は QR と同じ staff_check_in の2段階（NEEDS_SEATS →
+     * 詰めて再送）を使い、トークンのない旧予約は staff_assign_seats で
+     * 詰めた席を確定してから来場にする。どちらも席を用意できなければ
+     * 例外にし、来場済みにはしない（理由と手動指定への誘導を伝える）。
+     */
+    const checkInUnassignedFromList = async (
+      target: Reservation,
+    ): Promise<void> => {
+      const cloudId = target.cloudId
+      if (!cloudId) throw new Error('予約が見つかりません')
+      const token = target.qrToken
+      if (isQrToken(token)) {
+        try {
+          let outcome = await api().staffCheckIn(
+            staffPasscode(),
+            token,
+            null,
+            getCurrentOperator(),
+          )
+          if (outcome.result === 'NEEDS_SEATS') {
+            outcome = await checkInAssigningSeats(token, outcome.reservation)
+          }
+          if (
+            outcome.result === 'OK' ||
+            outcome.result === 'ALREADY_CHECKED_IN'
+          ) {
+            await refreshAll()
+            return
+          }
+          if (outcome.result === 'CANCELLED') {
+            throw new Error('この予約はキャンセル済みのため、受付できません')
+          }
+          throw new Error('受付できませんでした。もう一度お試しください')
+        } catch (e) {
+          // 席を用意できなかった場合は、一覧向けの案内（手動指定への誘導）に差し替える
+          if (
+            e instanceof Error &&
+            e.message.includes('席を自動で割り当てできませんでした')
+          ) {
+            const plan = planListCheckIn(dataRef.current, target)
+            throw new Error(
+              plan.kind === 'blocked'
+                ? plan.reason
+                : '席を自動で割り当てできませんでした。カードの「席を指定する」から手動で席を選んでください',
+            )
+          }
+          // R7 の RPC が未適用の DB では、下の割当＋更新の代替経路に落とす
+          if (
+            !(e instanceof Error && e.message.includes('migration_sakura_r7'))
+          ) {
+            throw e
+          }
+        }
+      }
+      // トークンのない予約（QR の仕組みより前）: 詰めた席を確定してから来場にする
+      const plan = planListCheckIn(dataRef.current, target)
+      if (plan.kind === 'blocked') throw new Error(plan.reason)
+      if (plan.kind === 'assign') {
+        await api().staffAssignSeats(staffPasscode(), cloudId, plan.seatIds)
+      }
+      await api().staffUpdateReservation(staffPasscode(), cloudId, {
+        paid: target.paid,
+        checkedIn: true,
+        status: 'active',
+        operator: getCurrentOperator(),
+      })
+      await refreshAll()
+    }
 
     return {
       data,
@@ -255,6 +445,26 @@ export function CloudStoreProvider({ children }: { children: ReactNode }) {
           throw e
         }
       },
+      reserveZone: async (input) => {
+        try {
+          const res = await api().bookZone({
+            name: input.name,
+            phone: input.phone,
+            note: input.note,
+            zone: input.zone,
+            typeIds: input.typeIds,
+            // R38: 希望（車椅子席・親子室）
+            accessNeeds: input.accessNeeds,
+          })
+          const reservation = buildZoneReservation(input, res.code, res.amount, res.token)
+          await refreshAll()
+          return reservation
+        } catch (e) {
+          // 失敗時（満席など）は最新の残席を取り直してからエラーを返す
+          void refreshWithRetry()
+          throw e
+        }
+      },
       cancel: async (reservationId) => {
         const target = dataRef.current.reservations.find((r) => r.id === reservationId)
         if (!target?.cloudId) throw new Error('予約が見つかりません')
@@ -280,10 +490,24 @@ export function CloudStoreProvider({ children }: { children: ReactNode }) {
       },
       checkInByToken: async (token): Promise<CheckInOutcome> => {
         try {
-          const outcome = await api().staffCheckIn(staffPasscode(), token)
+          // R17: まず席なしで照合する。未割当のゾーン予約なら NEEDS_SEATS が
+          // 返るので、席を詰めてから再送し、割当と受付を原子的に行う
+          let outcome = await api().staffCheckIn(
+            staffPasscode(),
+            token,
+            null,
+            getCurrentOperator(),
+          )
+          if (outcome.result === 'NEEDS_SEATS') {
+            outcome = await checkInAssigningSeats(token, outcome.reservation)
+          }
           // 受付状態が変わる（または既に変わっていた）ためスタッフデータを最新化する
           await refreshStaff()
-          return outcome
+          return {
+            result: outcome.result as CheckInOutcome['result'],
+            reservation: outcome.reservation,
+            checkedInAt: outcome.checkedInAt,
+          }
         } catch (e) {
           // R7 の RPC が未適用の間は「サーバ更新待ち」として返す（行き止まりにしない）
           if (e instanceof Error && e.message.includes('migration_sakura_r7')) {
@@ -296,22 +520,97 @@ export function CloudStoreProvider({ children }: { children: ReactNode }) {
       setCheckedIn: async (reservationId, value) => {
         const target = dataRef.current.reservations.find((r) => r.id === reservationId)
         if (!target?.cloudId) throw new Error('予約が見つかりません')
+        // R34（ラウンド13・R13-1）: 未割当ゾーン予約の来場チェックインは
+        // QR 受付と揃える（席が決まるまで受付しない）。席のある予約・
+        // ゾーン外の予約・来場の取り消しは従来どおり
+        if (value && !target.cancelled && isUnassignedZoneBooking(target)) {
+          await checkInUnassignedFromList(target)
+          return
+        }
         await api().staffUpdateReservation(staffPasscode(), target.cloudId, {
           paid: target.paid,
           checkedIn: value,
           status: target.cancelled ? 'cancelled' : 'active',
+          // R38: 受付の処理者を記録する（旧 DB では RPC 側で落とす）
+          operator: getCurrentOperator(),
         })
         await refreshStaff()
       },
       setPaid: async (reservationId, value) => {
         const target = dataRef.current.reservations.find((r) => r.id === reservationId)
         if (!target?.cloudId) throw new Error('予約が見つかりません')
+        // R12: ゾーン予約の支払い = 席の確定。ゾーン内の現在の空席から
+        // 詰めて割り当て、サーバ側で再検証して原子的に確定する。
+        // 割り当て・検証に失敗したら例外にし、支払い済みにはしない。
+        if (
+          isUnassignedZoneBooking(target) &&
+          value &&
+          !target.cancelled
+        ) {
+          // R38: 希望がある予約は専用席を先に割り当てる
+          const seatIds = planReservationAssignment(dataRef.current, target)
+          if (!seatIds) {
+            throw new Error(
+              'このゾーンに割り当てられる席がありません（空席が不足しています）。支払い済みにはしませんでした',
+            )
+          }
+          await api().staffAssignAndPay(
+            staffPasscode(),
+            target.cloudId,
+            seatIds,
+            false,
+            getCurrentOperator(),
+          )
+          await refreshAll()
+          return
+        }
+        // R17: 受付時に席が割り当て済み（未払い）のゾーン予約は、同じ席を
+        // そのまま staff_assign_and_pay に渡して支払いを確定する
+        // （サーバ側で「自分の席」として扱われ、seat_state が sold になる）
+        if (
+          isZoneBooking(target) &&
+          value &&
+          !target.paid &&
+          !target.cancelled &&
+          target.seatIds.length > 0
+        ) {
+          await api().staffAssignAndPay(
+            staffPasscode(),
+            target.cloudId,
+            target.seatIds,
+            target.checkedIn,
+            getCurrentOperator(),
+          )
+          await refreshAll()
+          return
+        }
+        // R12: ゾーン予約を未払いに戻すと、割り当てた席も解放する
+        // R21（ラウンド8・S-2）: 来場済みの場合はサーバ側（staff_unassign_
+        // and_unpay）が席を解放せず 'reserved' として保持する。クライアントは
+        // 従来どおり RPC を呼び、再取得した状態（席が残る）をそのまま表示する
+        if (isZoneBooking(target) && !value && target.paid && target.seatIds.length > 0) {
+          await api().staffUnassignAndUnpay(staffPasscode(), target.cloudId)
+          await refreshAll()
+          return
+        }
         await api().staffUpdateReservation(staffPasscode(), target.cloudId, {
           paid: value,
           checkedIn: target.checkedIn,
           status: target.cancelled ? 'cancelled' : 'active',
+          operator: getCurrentOperator(),
         })
         await refreshStaff()
+      },
+      assignSeats: async (reservationId, seatIds) => {
+        // R25: 席の手動指定。まずクライアント側でも同じ基準で検証して
+        // 即時に理由を返し、最終判定はサーバ（staff_assign_seats RPC）に委ねる。
+        // 支払い・来場の状態はサーバ側でも変えない
+        const target = dataRef.current.reservations.find((r) => r.id === reservationId)
+        if (!target?.cloudId) throw new Error('予約が見つかりません')
+        const problem = manualAssignmentError(dataRef.current, target, seatIds)
+        if (problem) throw new Error(problem)
+        await api().staffAssignSeats(staffPasscode(), target.cloudId, seatIds)
+        await refreshAll()
       },
       toggleBlocked: async (seatId) => {
         const next = applyToggleBlocked(dataRef.current, seatId)
@@ -346,12 +645,88 @@ export function CloudStoreProvider({ children }: { children: ReactNode }) {
       completeReception: async (reservationId) => {
         const target = dataRef.current.reservations.find((r) => r.id === reservationId)
         if (!target?.cloudId) throw new Error('予約が見つかりません')
+        // R12: 未割当のゾーン予約の受付完了は、席の割当＋支払い＋来場を
+        // staff_assign_and_pay（p_checked_in=true）で原子的に行う
+        if (isUnassignedZoneBooking(target) && !target.cancelled) {
+          // R38: 希望がある予約は専用席を先に割り当てる
+          const seatIds = planReservationAssignment(dataRef.current, target)
+          if (!seatIds) {
+            throw new Error(
+              'このゾーンに割り当てられる席がありません（空席が不足しています）。受付完了にはしませんでした',
+            )
+          }
+          await api().staffAssignAndPay(
+            staffPasscode(),
+            target.cloudId,
+            seatIds,
+            true,
+            getCurrentOperator(),
+          )
+          await refreshAll()
+          return
+        }
+        // R17: 受付時に席が割り当て済み（未払い）なら、同じ席で支払いも
+        // 確定する（seat_state を sold に揃えるため assign_and_pay を使う）
+        if (
+          isZoneBooking(target) &&
+          !target.paid &&
+          !target.cancelled &&
+          target.seatIds.length > 0
+        ) {
+          await api().staffAssignAndPay(
+            staffPasscode(),
+            target.cloudId,
+            target.seatIds,
+            true,
+            getCurrentOperator(),
+          )
+          await refreshAll()
+          return
+        }
         // staff_update_reservation は支払い・来場を同時に設定できるので1回の呼び出しで完結する
         await api().staffUpdateReservation(staffPasscode(), target.cloudId, {
           paid: true,
           checkedIn: true,
           status: target.cancelled ? 'cancelled' : 'active',
+          operator: getCurrentOperator(),
         })
+        await refreshStaff()
+      },
+      // R38: 返金済みの記録（公演中止時の返金管理）。状態系は現状維持で
+      // refunded だけを更新する（r38 未適用の DB では cloud.ts が案内を投げる）
+      setRefunded: async (reservationId, value) => {
+        const target = dataRef.current.reservations.find((r) => r.id === reservationId)
+        if (!target?.cloudId) throw new Error('予約が見つかりません')
+        await api().staffUpdateReservation(staffPasscode(), target.cloudId, {
+          paid: target.paid,
+          checkedIn: target.checkedIn,
+          status: target.cancelled ? 'cancelled' : 'active',
+          refunded: value,
+        })
+        await refreshStaff()
+      },
+      // R38: キャンセル待ち登録（検証・採番はサーバ側 add_waitlist）
+      joinWaitlist: async (input: WaitlistInput) => {
+        const res = await api().addWaitlist({
+          name: input.name,
+          phone: normalizePhone(input.phone),
+          zone: input.zone,
+          partySize: input.partySize,
+        })
+        const entry = {
+          id: res.code,
+          zone: input.zone,
+          partySize: input.partySize,
+          name: input.name.trim(),
+          phone: normalizePhone(input.phone),
+          createdAt: new Date().toISOString(),
+        }
+        // スタッフ入室中なら一覧も取り直す（未入室なら次回取得時に出る）
+        if (passcodeRef.current !== null) await refreshStaff()
+        return entry
+      },
+      removeWaitlist: async (entryId) => {
+        await api().staffRemoveWaitlist(staffPasscode(), entryId)
         await refreshStaff()
       },
       lookupReservation: async (code, phone) =>
@@ -370,6 +745,12 @@ export function CloudStoreProvider({ children }: { children: ReactNode }) {
       },
       staffUnlock: async (candidate) => {
         try {
+          // R9: 先に staff_login で失敗回数の記録とロック判定を行う
+          // （サーバ側スロットルの数える場所はここだけ）。
+          // false（間違い or ロック中）なら入室失敗として即座に返す。
+          // null（R9 未適用の DB 等）は判定を従来の staffGetAll に委ねる。
+          const login = await api().staffLogin(candidate)
+          if (login === false) return false
           const staff = await api().staffGetAll(candidate)
           passcodeRef.current = candidate
           setData((prev) => ({
@@ -378,6 +759,7 @@ export function CloudStoreProvider({ children }: { children: ReactNode }) {
             blocked: staff.blockedSeats,
             bookingDeadline: staff.bookingDeadline,
             reservations: staff.reservations,
+            waitlist: staff.waitlist,
           }))
           return true
         } catch {
@@ -403,6 +785,7 @@ export function CloudStoreProvider({ children }: { children: ReactNode }) {
             blocked: staff.blockedSeats,
             bookingDeadline: staff.bookingDeadline,
             reservations: staff.reservations,
+            waitlist: staff.waitlist,
           }))
           return true
         } catch {
