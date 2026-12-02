@@ -138,6 +138,41 @@ describe('CloudApi（モック RPC クライアント）', () => {
     ).rejects.toThrow('選び直してください')
   })
 
+  it('PHONE_LIMIT エラーは電話番号上限の文案に変換される（R9）', async () => {
+    const { client } = fakeClient(() => {
+      throw new Error('PHONE_LIMIT: この電話番号でのご予約が上限に達しています')
+    })
+    const api = new CloudApi(client)
+    await expect(
+      api.bookSeats({ name: 'a', phone: '090', note: '', items: [] }),
+    ).rejects.toThrow('この電話番号でのご予約が上限に達しています')
+  })
+
+  it('TOO_BUSY エラーは混雑の文案に変換される（R9）', async () => {
+    const { client } = fakeClient(() => {
+      throw new Error('TOO_BUSY: ただいま混み合っています。少し時間をおいてお試しください')
+    })
+    const api = new CloudApi(client)
+    await expect(
+      api.bookSeats({ name: 'a', phone: '090', note: '', items: [] }),
+    ).rejects.toThrow('ただいま混み合っています。少し時間をおいてお試しください')
+  })
+
+  it('staffLogin は { ok:true } を true、{ ok:false } を false に変換する（R9）', async () => {
+    const okApi = new CloudApi(fakeClient(() => ({ ok: true })).client)
+    await expect(okApi.staffLogin('1234')).resolves.toBe(true)
+    const ngApi = new CloudApi(fakeClient(() => ({ ok: false })).client)
+    await expect(ngApi.staffLogin('9999')).resolves.toBe(false)
+  })
+
+  it('staffLogin は RPC が無い・失敗する DB では null を返す（従来フローへ委ねる）', async () => {
+    const { client } = fakeClient(() => {
+      throw new Error('Could not find the function public.staff_login')
+    })
+    const api = new CloudApi(client)
+    await expect(api.staffLogin('1234')).resolves.toBeNull()
+  })
+
   it('staffUnlock 経路: UNAUTHORIZED はパスコード違いの文案になる', async () => {
     const { client } = fakeClient(() => {
       throw new Error('UNAUTHORIZED: パスコードが違います')
@@ -289,6 +324,7 @@ describe('CloudApi（モック RPC クライアント）', () => {
     expect(okClient.rpc).toHaveBeenCalledWith('staff_check_in', {
       p_passcode: '1234',
       p_token: 'token-value',
+      p_seat_ids: null,
     })
     // 偽造トークン: NOT_FOUND は例外でなく result で返る（要約なし）
     const nfClient = fakeClient(() => ({ ok: false, result: 'NOT_FOUND' }))
@@ -325,6 +361,49 @@ describe('CloudApi（モック RPC クライアント）', () => {
     await expect(
       new CloudApi(weirdClient.client).staffCheckIn('1234', 't'),
     ).rejects.toThrow('通信に失敗しました')
+  })
+
+  it('staffCheckIn は R17 の席割当フロー（NEEDS_SEATS / SEAT_TAKEN / SEAT_INVALID）を返す', async () => {
+    // 未割当のゾーン予約: 席なしで呼ぶと NEEDS_SEATS + 要約（ゾーン・明細）が返る
+    const needsSummary = {
+      ok: false,
+      result: 'NEEDS_SEATS',
+      code: 'SK-0002',
+      name: '検証 花子',
+      items: [
+        { seatId: '', typeId: 'adult', typeName: '大人', price: 2000 },
+        { seatId: '', typeId: 'adult', typeName: '大人', price: 2000 },
+      ],
+      amount: 4000,
+      kind: 'online',
+      paid: false,
+      zone: 'B',
+      checkedInAt: null,
+      perfDate: '2026-12-19',
+      perfName: 'サンプル公演',
+    }
+    const needsClient = fakeClient(() => needsSummary)
+    const needs = await new CloudApi(needsClient.client).staffCheckIn('1234', 'tok')
+    expect(needs.result).toBe('NEEDS_SEATS')
+    expect(needs.reservation?.zone).toBe('B')
+    expect(needs.reservation?.items).toHaveLength(2)
+    expect(needs.reservation?.checkedIn).toBe(false)
+    // 席付きで再送すると p_seat_ids がそのまま RPC に渡る
+    const takenClient = fakeClient(() => ({ ...needsSummary, ok: false, result: 'SEAT_TAKEN' }))
+    const taken = await new CloudApi(takenClient.client).staffCheckIn('1234', 'tok', [
+      '1F-5-6',
+      '1F-5-7',
+    ])
+    expect(taken.result).toBe('SEAT_TAKEN')
+    expect(takenClient.rpc).toHaveBeenCalledWith('staff_check_in', {
+      p_passcode: '1234',
+      p_token: 'tok',
+      p_seat_ids: ['1F-5-6', '1F-5-7'],
+    })
+    const invalidClient = fakeClient(() => ({ ok: false, result: 'SEAT_INVALID' }))
+    const invalid = await new CloudApi(invalidClient.client).staffCheckIn('1234', 'tok', [])
+    expect(invalid.result).toBe('SEAT_INVALID')
+    expect(invalid.reservation).toBeNull()
   })
 
   describe('R8: Googleログイン・許可リスト', () => {
@@ -439,4 +518,131 @@ describe('CloudApi（モック RPC クライアント）', () => {
       ).rejects.toThrow('メールアドレスの形式が正しくありません')
     })
   })
+
+describe('R12: ゾーン予約（席は支払い時に確定）', () => {
+  it('mapPublicState は zoneHolds 集計を取り込む（不正値は落とす）', () => {
+    const state = mapPublicState({
+      performance: PERF,
+      blockedSeats: [],
+      bookingDeadline: null,
+      seats: [],
+      zoneHolds: { B: 3, E: 0, X: 'many' },
+    })
+    expect(state.zoneHolds).toEqual({ B: 3 })
+    // R12 未適用の DB（キーなし）では空になる
+    expect(mapPublicState({ performance: PERF }).zoneHolds).toEqual({})
+  })
+
+  it('mapReservationRow はゾーン予約を受け、空 seatId を席として数えない', () => {
+    const staff = mapStaffData({
+      config: { performance: PERF, blockedSeats: [], bookingDeadline: null },
+      reservations: [
+        rowFixture({
+          zone: 'B',
+          items: [
+            { seatId: '', typeId: 'adult', typeName: '大人', price: 2000 },
+            { seatId: '', typeId: 'child', typeName: '子供', price: 1000 },
+          ],
+        }),
+      ],
+    })
+    const r = staff.reservations[0]
+    expect(r.zone).toBe('B')
+    expect(r.seatIds).toEqual([])
+    expect(r.items).toHaveLength(2)
+    // 従来型の行（zone 無し）は zone 未設定のまま
+    const legacy = mapStaffData({
+      config: { performance: PERF, blockedSeats: [], bookingDeadline: null },
+      reservations: [rowFixture()],
+    })
+    expect(legacy.reservations[0].zone).toBeUndefined()
+  })
+
+  it('bookZone は p_zone / p_type_ids で RPC を呼び、code/amount/token を返す', async () => {
+    const { client, rpc } = fakeClient(() => ({
+      code: 'SK-0100',
+      amount: 3000,
+      token: 'a'.repeat(22),
+    }))
+    const api = new CloudApi(client)
+    const res = await api.bookZone({
+      name: '山田 花子',
+      phone: '090',
+      note: '',
+      zone: 'B',
+      typeIds: ['adult', 'child'],
+    })
+    expect(res.code).toBe('SK-0100')
+    expect(res.amount).toBe(3000)
+    expect(res.token).toBe('a'.repeat(22))
+    expect(rpc).toHaveBeenCalledWith('book_zone', {
+      p_name: '山田 花子',
+      p_phone: '090',
+      p_note: '',
+      p_zone: 'B',
+      p_type_ids: ['adult', 'child'],
+    })
+  })
+
+  it('ZONE_FULL エラーは満席の文面に変換される', async () => {
+    const { client } = fakeClient(() => {
+      throw new Error('ZONE_FULL: このゾーンは満席です')
+    })
+    const api = new CloudApi(client)
+    await expect(
+      api.bookZone({ name: 'a', phone: '0', note: '', zone: 'B', typeIds: ['adult'] }),
+    ).rejects.toThrow('満席')
+  })
+
+  it('R12 未適用 DB のエラーは専用文面になる', async () => {
+    const { client } = fakeClient(() => {
+      throw new Error('Could not find the function public.book_zone in the schema cache')
+    })
+    const api = new CloudApi(client)
+    await expect(
+      api.bookZone({ name: 'a', phone: '0', note: '', zone: 'B', typeIds: ['adult'] }),
+    ).rejects.toThrow('migration_sakura_r12')
+  })
+
+  it('staffAssignAndPay / staffUnassignAndUnpay は引数を p_* 形式で渡す', async () => {
+    const { client, rpc } = fakeClient(() => ({ ok: true }))
+    const api = new CloudApi(client)
+    await api.staffAssignAndPay('1234', 'uuid-9', ['1F-5-6', '1F-5-7'], true)
+    expect(rpc).toHaveBeenCalledWith('staff_assign_and_pay', {
+      p_passcode: '1234',
+      p_id: 'uuid-9',
+      p_seat_ids: ['1F-5-6', '1F-5-7'],
+      p_checked_in: true,
+    })
+    await api.staffUnassignAndUnpay('1234', 'uuid-9')
+    expect(rpc).toHaveBeenCalledWith('staff_unassign_and_unpay', {
+      p_passcode: '1234',
+      p_id: 'uuid-9',
+    })
+  })
+
+  it('staffAssignSeats（R25）は staff_assign_seats を p_* 形式で呼ぶ', async () => {
+    const { client, rpc } = fakeClient(() => ({ ok: true }))
+    const api = new CloudApi(client)
+    await api.staffAssignSeats('1234', 'uuid-9', ['1F-7-12', '1F-7-13'])
+    expect(rpc).toHaveBeenCalledWith('staff_assign_seats', {
+      p_passcode: '1234',
+      p_id: 'uuid-9',
+      p_seat_ids: ['1F-7-12', '1F-7-13'],
+    })
+  })
+
+  it('R25 未適用 DB の staffAssignSeats エラーは専用文面になる', async () => {
+    const { client } = fakeClient(() => {
+      throw new Error(
+        'Could not find the function public.staff_assign_seats in the schema cache',
+      )
+    })
+    const api = new CloudApi(client)
+    await expect(api.staffAssignSeats('1234', 'uuid-9', ['1F-7-12'])).rejects.toThrow(
+      'migration_sakura_r25',
+    )
+  })
+})
+
 })

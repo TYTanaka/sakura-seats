@@ -151,6 +151,40 @@ describe('支払いと集計', () => {
     expect(t2.unpaidTotal).toBe(0)
     expect(t2.paidSeatCount).toBe(3)
   })
+
+  it('件数＋人数と来場進捗が数えられる（R33 #1/#2）', () => {
+    let data = emptyData()
+    const r1 = reserveOnline(data, ['1F-5-12', '1F-5-13']) // 2名・未払い
+    data = r1.data
+    const r2 = createReservation(data, {
+      seats: seatsOf(['1F-6-10', '1F-6-11', '1F-6-12']),
+      name: '当日',
+      phone: '',
+      note: '',
+      source: 'door',
+    }) // 3名・支払済
+    data = r2.data
+    const t = totals(data, ALL_IDS)
+    expect(t.totalPeople).toBe(5)
+    expect(t.paidReservationCount).toBe(1)
+    expect(t.unpaidReservationCount).toBe(1)
+    expect(t.checkedInCount).toBe(0)
+    // R37: 当日販売は購入時点で入場まで済んでいる前提のため「未受付」に
+    // 数えず、doorSale として分離する（旧仕様は未受付に混ぜていた）
+    expect(t.doorSaleCount).toBe(1)
+    expect(t.doorSalePeople).toBe(3)
+    expect(t.notCheckedInCount).toBe(1)
+    expect(t.notCheckedInPeople).toBe(2)
+    // 来場済みにすると進捗が移る（キャンセル済みは母数に入らない）
+    const arrived = setCheckedIn(data, r1.reservation.id, true)
+    const t2 = totals(arrived, ALL_IDS)
+    expect(t2.checkedInCount).toBe(1)
+    expect(t2.checkedInPeople).toBe(2)
+    expect(t2.notCheckedInCount).toBe(0)
+    expect(t2.notCheckedInPeople).toBe(0)
+    expect(t2.doorSaleCount).toBe(1)
+    expect(t2.doorSalePeople).toBe(3)
+  })
 })
 
 describe('券種（大人・子供など）', () => {
@@ -427,8 +461,24 @@ describe('販売設定（ブロック席）', () => {
     expect(seatStatus(data, '1F-1-3')).toBe('blocked')
     expect(() => reserveOnline(data, ['1F-1-3'])).toThrow()
     const t = totals(data, ALL_IDS)
-    expect(t.blockedSeatCount).toBe(1)
-    expect(t.availableSeatCount).toBe(ALL_IDS.length - 1)
+    // 販売対象外の恒常10席 + 今回ブロックした1席
+    expect(t.blockedSeatCount).toBe(11)
+    expect(t.availableSeatCount).toBe(ALL_IDS.length - 11)
+  })
+
+  it('販売対象外席は常に販売しない（トグル・一括切替でも戻せない）', () => {
+    const data = toggleBlocked(emptyData(), '1F-16-1')
+    expect(seatStatus(data, '1F-16-1')).toBe('blocked')
+    // 販売設定（blocked リスト）の対象にしないため、リストには入らない
+    expect(data.blocked).not.toContain('1F-16-1')
+    const bulk = setBlockedForSeats(emptyData(), ['1F-15-1', '1F-15-26'], false)
+    expect(seatStatus(bulk, '1F-15-1')).toBe('blocked')
+    expect(seatStatus(bulk, '1F-15-26')).toBe('blocked')
+    expect(() => reserveOnline(emptyData(), ['1F-16-1'])).toThrow()
+    // 空状態の集計でも、販売対象外10席は販売しない席に数えられる
+    const t0 = totals(emptyData(), ALL_IDS)
+    expect(t0.blockedSeatCount).toBe(10)
+    expect(t0.availableSeatCount).toBe(ALL_IDS.length - 10)
   })
 
   it('ブロックを外すと再び販売中になる', () => {
@@ -438,10 +488,13 @@ describe('販売設定（ブロック席）', () => {
   })
 
   it('列一括ブロックができる', () => {
-    const row16 = ALL_SEATS.filter((s) => s.id.startsWith('1F-16-')).map((s) => s.id)
-    const data = setBlockedForSeats(emptyData(), row16, true)
-    expect(row16.every((id) => seatStatus(data, id) === 'blocked')).toBe(true)
-    expect(totals(data, ALL_IDS).blockedSeatCount).toBe(8)
+    // 13列（中央のみ16席）を使う。16列は全席が販売対象外で一括切替の対象外
+    const row13 = ALL_SEATS.filter((s) => s.id.startsWith('1F-13-')).map((s) => s.id)
+    expect(row13).toHaveLength(16)
+    const data = setBlockedForSeats(emptyData(), row13, true)
+    expect(row13.every((id) => seatStatus(data, id) === 'blocked')).toBe(true)
+    // 販売対象外の恒常10席 + 13列16席
+    expect(totals(data, ALL_IDS).blockedSeatCount).toBe(26)
   })
 
   it('予約が入っている席はブロックに切り替わらない', () => {
@@ -455,8 +508,15 @@ describe('販売設定（ブロック席）', () => {
 })
 
 describe('予約締切（Phase 2）', () => {
-  const past = new Date(Date.now() - 60_000).toISOString().slice(0, 16)
-  const future = new Date(Date.now() + 60_000).toISOString().slice(0, 16)
+  // bookingDeadline はローカル時刻の文字列として解釈されるため、
+  // toISOString()（UTC）で作ると TZ によって過去/未来が入れ替わる。
+  // ローカル時刻で文字列化して環境に依存しないようにする。
+  const toLocalInputValue = (d: Date) => {
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  }
+  const past = toLocalInputValue(new Date(Date.now() - 120_000))
+  const future = toLocalInputValue(new Date(Date.now() + 120_000))
 
   it('締切未設定なら閉じていない', async () => {
     const { isBookingClosed } = await import('./logic')
@@ -546,13 +606,87 @@ describe('電話番号の正規化（R3-2）', () => {
 
   it('形式チェックは10〜11桁の数字のみ通す', async () => {
     const { isValidPhone } = await import('./logic')
-    expect(isValidPhone('090-1234-5678')).toBe(true)
-    expect(isValidPhone('０９０１２３４５６７８')).toBe(true)
-    expect(isValidPhone('03-1234-5678')).toBe(true)
+    expect(isValidPhone('090-1111-2222')).toBe(true)
+    expect(isValidPhone('０９０１１１１２２２２')).toBe(true)
+    expect(isValidPhone('03-3545-1111')).toBe(true)
     expect(isValidPhone('abc-def')).toBe(false)
     expect(isValidPhone('090-1234')).toBe(false)
     expect(isValidPhone('090-1234-56789')).toBe(false)
     expect(isValidPhone('')).toBe(false)
+  })
+
+  it('国際形式 +81 は国内形式にそろえて保存・判定する', async () => {
+    const { normalizePhone, isValidPhone } = await import('./logic')
+    expect(normalizePhone('+81-90-1111-2222')).toBe('09011112222')
+    expect(isValidPhone('+81-90-1111-2222')).toBe(true)
+  })
+})
+
+/**
+ * R15: 電話番号の厳格チェック用ベクタ表。サーバ側 sakura_valid_phone の
+ * 検証（verify-r15-local.mjs）と同じ表を使う（クライアント/サーバ一致）。
+ */
+describe('電話番号の厳格チェック（R15）', () => {
+  const VALID = [
+    '09011112222', // 携帯 090
+    '08033334444', // 携帯 080
+    '07055556666', // 携帯 070
+    '05011112222', // IP電話 050
+    '0335451111', // 固定電話（東京 03）
+    '0120111222', // フリーダイヤル 0120
+    '0800111222', // フリーダイヤル 0800
+    '090-1111-2222', // ハイフンあり
+    '０９０１１１１２２２２', // 全角
+    '+81-90-1111-2222', // 国際形式
+  ]
+  const INVALID = [
+    '09000000000', // 0の長い連続
+    '09012345678', // 8桁の連番（昇順）
+    '0312345678', // 固定電話の形だが連番を含む
+    '08098765432', // 8桁の連番（降順）
+    '11111111111', // 全桁同一
+    '0000000000', // 全桁同一
+    '0901112222', // 携帯 090 の桁落ち（10桁）
+    '0501112222', // IP 050 の桁落ち（10桁）
+    '0801112222', // 携帯 080 の桁落ち（10桁・0800ではない）
+    '1234567890', // 0始まりでない
+    '090111122223', // 12桁
+    '06011112222', // 11桁だが割当のないプレフィックス
+    '0310000000', // 固定電話の形だが0の長い連続
+    '0901234', // 短すぎる
+    '', // 空
+    'abcdefghij', // 英字のみ（数字ゼロ）
+  ]
+
+  it('正しい番号を通す', async () => {
+    const { isValidPhone } = await import('./logic')
+    for (const v of VALID) expect(isValidPhone(v), v).toBe(true)
+  })
+
+  it('実在しない・形式の違う番号を弾く', async () => {
+    const { isValidPhone } = await import('./logic')
+    for (const v of INVALID) expect(isValidPhone(v), v).toBe(false)
+  })
+
+  it('エラー種別: 形は合っているが偽番号パターンは fake、形が違うものは format（R16・C-2）', async () => {
+    const { phoneErrorKind } = await import('./logic')
+    // 通る番号は null
+    expect(phoneErrorKind('09011112222')).toBeNull()
+    expect(phoneErrorKind('0335451111')).toBeNull()
+    expect(phoneErrorKind('0800111222')).toBeNull()
+    // fake: 形は合っているが、全桁同一・0の連続・連番で弾かれる
+    expect(phoneErrorKind('09000000000')).toBe('fake') // 0の長い連続
+    expect(phoneErrorKind('09012345678')).toBe('fake') // 連番（昇順）
+    expect(phoneErrorKind('08098765432')).toBe('fake') // 連番（降順）
+    expect(phoneErrorKind('0312345678')).toBe('fake') // 固定電話の形だが連番（R15規則のまま）
+    expect(phoneErrorKind('0310000000')).toBe('fake') // 固定電話の形だが0の長い連続
+    // format: 桁数・プレフィックスなど形が合わない
+    expect(phoneErrorKind('0901112222')).toBe('format') // 携帯の桁落ち
+    expect(phoneErrorKind('1234567890')).toBe('format') // 0始まりでない
+    expect(phoneErrorKind('06011112222')).toBe('format') // 割当のないプレフィックス
+    expect(phoneErrorKind('090111122223')).toBe('format') // 12桁
+    expect(phoneErrorKind('0901234')).toBe('format') // 短すぎる
+    expect(phoneErrorKind('')).toBe('format') // 空
   })
 })
 
@@ -600,10 +734,10 @@ describe('開場時刻（本日開演カード）', () => {
 })
 
 describe('階ごとの残席数と seatStates（Phase 2）', () => {
-  it('空の状態では全席が残席', async () => {
+  it('空の状態では販売対象外10席を除く全席が残席', async () => {
     const { availableCountByFloor } = await import('./logic')
     const counts = availableCountByFloor(emptyData())
-    expect(counts[1] + counts[2]).toBe(ALL_IDS.length)
+    expect(counts[1] + counts[2]).toBe(ALL_IDS.length - 10)
   })
 
   it('予約すると残席が減る', async () => {

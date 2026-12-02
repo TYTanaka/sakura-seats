@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { encodeQrPayload, isQrToken } from '../lib/qrToken'
+import { formatCheckedInAt } from './ReservationCard'
 
 /**
  * QR の中身（payload 文字列）から画像 URL を取得する。
@@ -39,12 +40,22 @@ export function useReservationQrUrl(payload: string | null): string {
 export default function ReservationQr({
   code,
   token,
+  checkedInAt,
 }: {
   code: string
   token?: string | null
+  /**
+   * 受付済みのときの受付日時（R21・評価ラウンド8 C-2）。
+   * 渡されたら案内文を「受付済み」に切り替える（照会画面用）。
+   * 完了画面など受付前の表示では渡さない。
+   */
+  checkedInAt?: string | null
 }) {
   const payload = isQrToken(token) ? encodeQrPayload(token) : null
   const url = useReservationQrUrl(payload)
+  const checkedInCaption = checkedInAt
+    ? `受付済みです（${formatCheckedInAt(checkedInAt)}）`
+    : null
 
   if (!payload) {
     return (
@@ -53,7 +64,8 @@ export default function ReservationQr({
           予約番号 <strong>{code}</strong>
         </p>
         <p className="qr-caption">
-          当日は受付で予約番号をお伝えください（この予約にはQRコードがありません）
+          {checkedInCaption ??
+            '当日は受付で予約番号をお伝えください（この予約にはQRコードがありません）'}
         </p>
       </div>
     )
@@ -70,9 +82,21 @@ export default function ReservationQr({
           height={168}
         />
       ) : (
-        <p className="muted small reservation-qr-loading">QRコードを準備中…</p>
+        /* R34・R13-3: 生成待ちの間も予約番号を先に大きく見せ、「数秒で
+           表示される」ことを伝える（番号さえ分かれば受付できるため、
+           素っ気ない「準備中…」だけを見せ続けない） */
+        <div className="reservation-qr-loading">
+          <p className="qr-code-fallback">
+            予約番号 <strong>{code}</strong>
+          </p>
+          <p className="muted small">
+            QRコードを準備中です（数秒で表示されます。そのままお待ちください）
+          </p>
+        </div>
       )}
-      <p className="qr-caption">当日、受付でこのQRコードを見せてください</p>
+      <p className="qr-caption">
+        {checkedInCaption ?? '当日、受付でこのQRコードを見せてください'}
+      </p>
     </div>
   )
 }
