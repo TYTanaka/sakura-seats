@@ -148,7 +148,7 @@ describe('カウントホールド（zoneAvailability / zoneHoldCount）', () =>
   })
 
   it('ホールドだけで満席になるゾーンは soldOut になる', () => {
-    // ゾーンE（24席）のうち3席だけ販売し、2名の未割当予約で残り1にする
+    // ゾーンE（19席）のうち3席だけ販売し、2名の未割当予約で残り1にする
     const keep = ZONE_SEAT_IDS.E.slice(0, 3)
     let data = onlyAvailable([...keep, ...ZONE_SEAT_IDS.A])
     const booked = zoneBooking(data, 'E', ['adult', 'adult'])
