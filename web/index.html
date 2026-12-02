@@ -22,7 +22,9 @@
         </a>
         <nav aria-label="メインメニュー">
           <a class="nav-link public-info" href="/#information">公演情報</a>
+          <!-- ticket-app:start -->
           <a class="nav-link" href="/history">購入履歴</a>
+          <!-- ticket-app:end -->
         </nav>
       </div>
     </header>
@@ -37,7 +39,9 @@
             <p>14:30 開場 ／ 15:00 開演</p>
             <p>さくらプラザ・ホール</p>
           </div>
+          <!-- ticket-app:start -->
           <a class="button primary buy-button" href="/buy">チケットを購入 <span aria-hidden="true">→</span></a>
+          <!-- ticket-app:end -->
           <p class="poster-prices">大人 2,000円 <span aria-hidden="true">／</span> 子供 1,000円</p>
         </div>
         <figure class="poster-art">
@@ -66,10 +70,13 @@
             <div><dt>日時</dt><dd>2027年5月4日（火・祝）<br />14:30 開場 ／ 15:00 開演<br /><span class="muted">途中休憩 15分</span></dd></div>
             <div><dt>会場</dt><dd>戸塚区民文化センター<br />さくらプラザ・ホール<br /><span class="muted">戸塚駅西口から徒歩約2分</span><br /><a href="https://totsuka.hall-info.jp/access/">会場へのアクセス</a></dd></div>
             <div><dt>料金</dt><dd>大人 2,000円 ／ 子供 1,000円<br /><span class="muted">子供料金は小学生以下</span></dd></div>
+            <!-- ticket-app:start -->
             <div><dt>お支払い</dt><dd>クレジットカードによる事前決済<br /><span class="muted">購入者都合のキャンセルはできません</span></dd></div>
+            <!-- ticket-app:end -->
           </dl>
         </div>
       </section>
+      <!-- ticket-app:start -->
       <section class="wrap faq-section" aria-labelledby="faq-title">
         <h2 id="faq-title">よくある質問</h2>
         <div class="faq">
@@ -91,10 +98,14 @@
           </details>
         </div>
       </section>
+      <!-- ticket-app:end -->
     </main>
     <footer class="site-footer">
       <div class="wrap footer-row">
-        <span>劇団ツインリーブス</span><a href="/staff">スタッフ用</a>
+        <span>劇団ツインリーブス</span>
+        <!-- ticket-app:start -->
+        <a href="/staff">スタッフ用</a>
+        <!-- ticket-app:end -->
       </div>
     </footer>
   </body>

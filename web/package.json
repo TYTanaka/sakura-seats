@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit && vite build"
+    "build": "tsc --noEmit && vite build",
+    "build:public-info": "vite build --mode public-info"
   },
   "dependencies": {
     "@fontsource-variable/noto-sans-jp": "5.3.1",
