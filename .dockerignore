@@ -4,5 +4,7 @@ target
 node_modules
 web/node_modules
 web/dist
+web/dist-public
+web/.cloudflare
 output
 qa

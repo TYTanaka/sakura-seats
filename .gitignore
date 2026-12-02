@@ -4,6 +4,8 @@
 !.env.example
 /qa/
 /web/dist/
+/web/dist-public/
+/web/.cloudflare/
 /web/node_modules/
 /output/playwright/
 __pycache__/
